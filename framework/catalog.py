@@ -162,7 +162,8 @@ def profile_table(table: Table) -> list[ColumnProfile]:
         source += f" USING SAMPLE reservoir({PROFILE_ROWS} ROWS) REPEATABLE (0)"
     with closing(database.connect()) as conn:
         summary = conn.execute(
-            f"SELECT column_name, null_percentage, approx_unique, min, max FROM (SUMMARIZE {source})"
+            "SELECT column_name, null_percentage, approx_unique, min, max "
+            f"FROM (SUMMARIZE {source})"
         ).fetchall()
         few = [name for name, _, distinct, _, _ in summary if distinct <= MAX_LISTED_VALUES]
         listed: dict[str, list[object]] = {}
@@ -206,7 +207,8 @@ def find_values(text: str, tables: Iterable[Table], limit: int = 20) -> list[tup
                 name = _always_quote(column.name)
                 rows = conn.execute(
                     f"SELECT {name}, COUNT(*) FROM {table.full_name} "
-                    f"WHERE contains(lower({name}), lower(?)) GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5",
+                    f"WHERE contains(lower({name}), lower(?)) "
+                    "GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5",
                     [text],
                 ).fetchall()
                 found += [(f"{table.full_name}.{column.name}", v, n) for v, n in rows]
