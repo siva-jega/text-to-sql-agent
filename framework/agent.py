@@ -320,7 +320,8 @@ class Agent:
                 turns_left = self.config.max_iterations - iteration - 1
                 is_last_call = position == len(tool_calls) - 1
                 submitted = tool_result.startswith(ANSWER_SUBMITTED_PREFIX)
-                if is_last_call and not submitted and 0 < turns_left <= TURN_WARNING:
+                can_submit = SUBMIT_TOOL_NAME in self.tools and not submitted
+                if is_last_call and can_submit and 0 < turns_left <= TURN_WARNING:
                     tool_result += f"\n\n[{turns_left} turns left. Submit your best query now.]"
 
                 # Add tool result message with tool_call_id
