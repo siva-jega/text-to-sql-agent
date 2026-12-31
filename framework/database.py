@@ -9,6 +9,7 @@ Example:
     ...     print(result.dataframe)
 """
 
+import threading
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -150,13 +151,14 @@ class QueryExecutionResult:
         return self.is_success and self.dataframe is not None and self.dataframe.is_empty()
 
 
-def execute_query(query: str) -> QueryExecutionResult:
+def execute_query(query: str, timeout: float | None = None) -> QueryExecutionResult:
     """Execute a SQL query against the consolidated database.
 
     Queries should use schema.table syntax (e.g., "SELECT * FROM financial.account").
 
     Args:
         query: SQL query string with schema-qualified table names.
+        timeout: Seconds before the query is cancelled. None means no limit.
 
     Returns:
         QueryExecutionResult containing either:
@@ -174,15 +176,25 @@ def execute_query(query: str) -> QueryExecutionResult:
         conn = connect()
     except duckdb.Error as e:
         return QueryExecutionResult(dataframe=None, error_message=f"DuckDB error: {e}")
+    timer = threading.Timer(timeout, conn.interrupt) if timeout is not None else None
     try:
+        if timer:
+            timer.start()
         result = conn.execute(query)
         df = pl.DataFrame(result.fetch_arrow_table())
         return QueryExecutionResult(dataframe=df)
+    except duckdb.InterruptException:
+        return QueryExecutionResult(
+            dataframe=None, error_message=f"Query cancelled after {timeout:g} seconds."
+        )
     except duckdb.Error as e:
         return QueryExecutionResult(dataframe=None, error_message=f"DuckDB error: {e}")
     except Exception as e:
         return QueryExecutionResult(dataframe=None, error_message=str(e))
     finally:
+        if timer:
+            timer.cancel()
+            timer.join()  # Never interrupt a connection that is already closed.
         conn.close()
 
 

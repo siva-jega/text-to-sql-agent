@@ -62,3 +62,9 @@ def test_validate_rejects_anything_but_one_select(query: str) -> None:
 )
 def test_validate_accepts_queries(query: str) -> None:
     assert database.validate_query(query).is_valid
+
+
+def test_runaway_query_is_cancelled(warehouse: Path) -> None:
+    endless = "SELECT COUNT(*) FROM range(10000000) a, range(10000000) b WHERE a.range <> b.range"
+    result = database.execute_query(endless, timeout=0.3)
+    assert result.error_message == "Query cancelled after 0.3 seconds."
