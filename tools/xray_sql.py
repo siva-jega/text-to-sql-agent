@@ -31,7 +31,7 @@ def xray_sql(query: str, question: str = "") -> str:
         lines.append(f"[{finding.probe.kind}] {finding.probe.clause}")
         lines.append(f"  if changed: {finding.detail}")
         if finding.receipt:
-            lines.append(f"  source: {finding.receipt.source}: {finding.receipt.text[:200]}")
+            lines.append(f"  source: {finding.receipt.label}: {finding.receipt.text[:200]}")
         lines.append(f"  {_advice(finding)}")
     if report.skipped:
         lines.append(f"{report.skipped} more clauses were not tested.")

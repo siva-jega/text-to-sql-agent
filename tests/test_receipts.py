@@ -43,3 +43,11 @@ def test_guides_are_chosen_by_schema_name() -> None:
     library = GuideLibrary([other, GUIDE])
     assert relevant_guides(library, ["Airline"], "anything") == [GUIDE]
     assert relevant_guides(library, ["unknown"], "wine") == [other]
+
+
+def test_matches_without_a_value_are_labelled_loose() -> None:
+    loose = find_receipt("filter", [], ["DepTime"], "", GUIDE.rules)
+    assert loose is not None and loose.label == "air.md:3 (loose match)"
+    exact = find_receipt("filter", ["15"], ["ArrDelayMinutes"], "", GUIDE.rules)
+    assert exact is not None and exact.label == "air.md:4"
+    assert cite([], ["DepTime", "tail_number"]) is None

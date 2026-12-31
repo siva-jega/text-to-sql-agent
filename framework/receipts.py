@@ -23,6 +23,12 @@ class Receipt:
 
     source: str  # "question", or a citation such as "sales_reporting.md:12".
     text: str
+    exact: bool = True  # False when only the column names matched, not a value.
+
+    @property
+    def label(self) -> str:
+        """The source, marked when the match is weak."""
+        return self.source if self.exact else f"{self.source} (loose match)"
 
 
 def find_receipt(
@@ -36,25 +42,27 @@ def find_receipt(
     if kind == "distinct":
         words = _DISTINCT_WORDS & set(re.findall(r"[a-z]+", question.lower()))
         return Receipt("question", question) if words else None
+    exact = bool(_telling(literals))
     if _score(literals, columns, question) > 0:
-        return Receipt("question", question)
+        return Receipt("question", question, exact)
     best: tuple[float, Rule] | None = None
     for rule in rules:
         score = _score(literals, columns, rule.text)
         if score > 0 and (best is None or score > best[0]):
             best = (score, rule)
-    return Receipt(best[1].citation, best[1].text) if best else None
+    return Receipt(best[1].citation, best[1].text, exact) if best else None
 
 
 def _score(literals: Sequence[str], columns: Sequence[str], text: str) -> float:
     """Say how well a text explains a clause. Zero means it does not."""
     if not text:
         return 0.0
-    overlap = _column_overlap(columns, text)
-    # 0, 1 and one-letter codes appear everywhere, so they prove nothing by themselves.
-    telling = [value for value in literals if value not in ("", "0", "1")]
+    shares = _column_overlaps(columns, text)
+    overlap = max(shares, default=0.0)
+    telling = _telling(literals)
     if not telling:
-        return overlap if overlap == 1.0 else 0.0
+        # Without a value to look for, insist that every column is named in full.
+        return 1.0 if shares and min(shares) == 1.0 else 0.0
     matched = [value for value in telling if _mentions(text, value)]
     if len(matched) < len(telling):
         return 0.0
@@ -62,6 +70,11 @@ def _score(literals: Sequence[str], columns: Sequence[str], text: str) -> float:
     if not overlap and not has_long_text:
         return 0.0
     return len(matched) + overlap
+
+
+def _telling(literals: Sequence[str]) -> list[str]:
+    """Leave out 0, 1 and empty text: they appear everywhere, so they prove nothing."""
+    return [value for value in literals if value not in ("", "0", "1")]
 
 
 def _is_number(value: str) -> bool:
@@ -84,13 +97,13 @@ def _mentions(text: str, literal: str) -> bool:
     return bool(re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text, flags))
 
 
-def _column_overlap(columns: Sequence[str], text: str) -> float:
-    """Return the best share of one column name's words found in the text, from 0 to 1.
+def _column_overlaps(columns: Sequence[str], text: str) -> list[float]:
+    """For each column, return the share of its name's words found in the text, from 0 to 1.
 
     Abbreviations count: `DepTime` matches "departure time".
     """
     words = set(tokenize(text))
-    best = 0.0
+    shares: list[float] = []
     for column in columns:
         parts = tokenize(column)
         if parts:
@@ -98,8 +111,8 @@ def _column_overlap(columns: Sequence[str], text: str) -> float:
                 any(w == part or (len(part) >= 3 and w.startswith(part)) for w in words)
                 for part in parts
             )
-            best = max(best, hits / len(parts))
-    return best
+            shares.append(hits / len(parts))
+    return shares
 
 
 def relevant_guides(library: GuideLibrary, schemas: Iterable[str], question: str) -> list[Guide]:
