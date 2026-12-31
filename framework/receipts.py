@@ -131,3 +131,34 @@ def relevant_guides(library: GuideLibrary, schemas: Iterable[str], question: str
     return guides_for_schemas(library, names) or library.search(
         " ".join([*names, question]), limit=2
     )
+
+
+def overlooked_rules(
+    rules: Iterable[Rule],
+    table_columns: Iterable[str],
+    used_columns: Iterable[str],
+    cited: Iterable[str],
+    limit: int = 5,
+) -> list[Rule]:
+    """Find rules about columns that the query's tables have but its conditions never mention.
+
+    This is the other half of a receipt: not "why is this clause here?" but "which clause might
+    be missing?". A rule is listed only if it names such a column outright.
+    """
+    unused = {name for name in table_columns} - {name for name in used_columns}
+    already = set(cited)
+    found = [
+        rule
+        for rule in rules
+        if rule.citation not in already and any(_names_column(rule.text, c) for c in unused)
+    ]
+    return found[:limit]
+
+
+def _names_column(text: str, column: str) -> bool:
+    """True if the text means this column, and not just an everyday word such as "status"."""
+    name = re.escape(column)
+    if "_" in column or re.search(r"[a-z][A-Z]", column):
+        return bool(re.search(rf"(?<!\w){name}(?!\w)", text, re.I))
+    # An ordinary word counts only next to a value: "Cancelled = 0" or "status 'A'".
+    return bool(re.search(rf"(?<!\w){name}\s*(?:[=<>]|(?:is |of )?')", text, re.I))

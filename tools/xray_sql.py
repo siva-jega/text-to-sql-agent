@@ -33,6 +33,9 @@ def xray_sql(query: str, question: str = "") -> str:
         if finding.receipt:
             lines.append(f"  source: {finding.receipt.label}: {finding.receipt.text[:200]}")
         lines.append(f"  {_advice(finding)}")
+    if report.overlooked:
+        lines.append("CHECK: these rules are about columns your conditions do not mention:")
+        lines += [f"- {rule.citation}: {rule.text}" for rule in report.overlooked]
     if report.skipped:
         lines.append(f"{report.skipped} more clauses were not tested.")
     return "\n".join(lines)

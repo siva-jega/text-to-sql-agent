@@ -65,6 +65,9 @@ def _footer(report: XRay) -> str:
         lines.append("Warning: running this query twice gave different answers.")
     if report.skipped:
         lines.append(f"{report.skipped} more clauses were not tested.")
+    if report.overlooked:
+        lines.append("\nRules this query may have missed:")
+        lines += [f"  {rule.citation}: {rule.text}" for rule in report.overlooked]
     return "\n".join(lines)
 
 

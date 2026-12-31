@@ -5,6 +5,7 @@ with only that part changed, runs it, and compares the two results. No model is 
 
 - The *impact* says whether the clause matters: "without this filter, 12 of 14 rows differ".
 - The *receipt* says why it is there: the words in the question or the business rule behind it.
+- *Overlooked* rules mention a column of these tables that no clause deals with.
 """
 
 import math
@@ -19,9 +20,10 @@ import polars as pl
 import sqlglot
 from sqlglot import exp
 
+from framework.catalog import load_catalog
 from framework.database import QueryExecutionResult, execute_query, validate_query
 from framework.guides import GuideLibrary, Rule
-from framework.receipts import Receipt, find_receipt, relevant_guides
+from framework.receipts import Receipt, find_receipt, overlooked_rules, relevant_guides
 
 DIALECT = "duckdb"
 MAX_PROBES = 30
@@ -79,6 +81,7 @@ class XRay:
     rows: int = 0
     columns: int = 0
     findings: list[Finding] = field(default_factory=list)
+    overlooked: list[Rule] = field(default_factory=list)  # Rules the query may have missed.
     skipped: int = 0
     stable: bool = True
     error: str | None = None
@@ -117,20 +120,34 @@ def xray(
         return XRay(query, error=original.error_message)
     before = _rows(original.dataframe)
     stable = control.dataframe is not None and _rows(control.dataframe) == before
-    schemas = [table.db for table in tree.find_all(exp.Table)]
-    chosen = relevant_guides(guides, schemas, question) if guides else []
+    tables = list(tree.find_all(exp.Table))
+    chosen = relevant_guides(guides, [table.db for table in tables], question) if guides else []
     rules = [rule for guide in chosen for rule in guide.rules]
     findings = [
-        _compare(probe, original.dataframe, before, outcome)
+        _with_receipt(_compare(probe, original.dataframe, before, outcome), question, rules)
         for probe, outcome in zip(selected, outcomes, strict=True)
     ]
     return XRay(
         query=query,
         rows=original.dataframe.height,
         columns=original.dataframe.width,
-        findings=[_with_receipt(finding, question, rules) for finding in findings],
+        findings=findings,
+        overlooked=_overlooked(tables, probes, findings, rules) if rules else [],
         skipped=len(probes) - len(selected),
         stable=stable,
+    )
+
+
+def _overlooked(
+    tables: list[exp.Table], probes: list[Probe], findings: list[Finding], rules: list[Rule]
+) -> list[Rule]:
+    catalog = load_catalog()
+    known = [catalog.find(f"{table.db}.{table.name}") for table in tables if table.db]
+    return overlooked_rules(
+        rules,
+        table_columns=[column.name for table in known if table for column in table.columns],
+        used_columns=[name for probe in probes for name in probe.columns],
+        cited=[finding.receipt.source for finding in findings if finding.receipt],
     )
 
 

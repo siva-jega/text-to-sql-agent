@@ -104,3 +104,19 @@ def test_clauses_get_receipts_and_unexplained_ones_stand_out(warehouse: Path) ->
     assert backed.receipt is not None and backed.receipt.source == "shop_rules.md:3"
     assert not backed.is_unexplained
     assert unexplained.is_unexplained
+
+
+def test_missing_rules_are_pointed_out(warehouse: Path) -> None:
+    rules = (
+        "# Shop rules (shop)\n\n"
+        "- Orders with status 'Cancelled' are never revenue.\n"
+        "- Use customer_id, not names, to join.\n"
+        "- The status of a project is reported weekly.\n"
+    )
+    library = GuideLibrary([parse_guide("shop_rules", rules)])
+    missed = xray("SELECT SUM(amount) FROM shop.orders", "What is our revenue?", library)
+    assert [rule.line for rule in missed.overlooked] == [3, 4]
+    followed = xray(
+        "SELECT SUM(amount) FROM shop.orders WHERE status <> 'Cancelled'", "Revenue?", library
+    )
+    assert [rule.line for rule in followed.overlooked] == [4]
