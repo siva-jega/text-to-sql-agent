@@ -9,6 +9,7 @@ from openrouter.components import ChatResult, ChatToolMessage
 
 from framework.agent import Agent, AgentEvent, EventType, Tool
 from framework.llm import OpenRouterConfig
+from framework.xray import XRay, summarize
 from tests.helpers import reply, tool_reply
 
 ECHO = Tool(name="echo", description="", parameters={}, function=lambda text="": text)
@@ -109,3 +110,20 @@ def test_no_review_when_the_agent_already_ran_the_xray() -> None:
         extra=[review],
     )
     assert events[-1].data["reason"] == "answer_submitted"
+
+
+def test_a_failed_xray_does_not_count_as_a_review() -> None:
+    failed = summarize(XRay("SELECT nope", error="no such column"))
+    review = Tool(name="xray_sql", description="", parameters={}, function=lambda **_: failed)
+    submit = ("submit_answer", {"query": "SELECT 1"})
+    _, events = run(
+        [
+            tool_reply(("xray_sql", {"query": "SELECT nope"})),
+            tool_reply(submit),
+            tool_reply(submit),
+        ],
+        extra=[review],
+    )
+    results = [e.data["result"] for e in events if e.type == EventType.TOOL_EXECUTION_END]
+    assert results[1].startswith("Not submitted yet")
+    assert results[2].startswith("ANSWER_SUBMITTED")

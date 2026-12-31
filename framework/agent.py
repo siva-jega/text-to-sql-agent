@@ -28,6 +28,7 @@ ANSWER_SUBMITTED_PREFIX = "ANSWER_SUBMITTED:"
 
 SUBMIT_TOOL_NAME = "submit_answer"
 REVIEW_TOOL_NAME = "xray_sql"
+XRAY_FAILED = "could not be X-rayed"
 MAX_NUDGES = 2
 TURN_WARNING = 3  # Start warning the model when this many turns remain.
 _NUDGE_TEXT = (
@@ -317,6 +318,8 @@ class Agent:
                     tool_result = self._review(tool_call, prompt)
                 else:
                     tool_result = self._execute_tool(tool_call)
+                    if tool_call.name == REVIEW_TOOL_NAME and XRAY_FAILED in tool_result:
+                        reviewed = False  # A query that does not run has not been checked.
                 yield AgentEvent(
                     type=EventType.TOOL_EXECUTION_END,
                     data={"name": tool_call.name, "result": tool_result},
