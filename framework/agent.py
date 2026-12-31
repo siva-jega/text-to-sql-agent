@@ -25,6 +25,13 @@ from framework.llm import OpenRouterClient, OpenRouterConfig, TokenUsage
 # This avoids global state - the tool result signals completion
 ANSWER_SUBMITTED_PREFIX = "ANSWER_SUBMITTED:"
 
+SUBMIT_TOOL_NAME = "submit_answer"
+MAX_NUDGES = 2
+_NUDGE_TEXT = (
+    "Nothing has been submitted yet. Call the submit_answer tool with your final SQL query. "
+    "Do not write the query or the tool call as plain text."
+)
+
 type ToolFunction = Callable[..., str]
 
 
@@ -48,6 +55,7 @@ class EventType(Enum):
     # Agent loop events
     ITERATION_START = auto()
     ITERATION_END = auto()
+    NUDGE = auto()
     AGENT_COMPLETE = auto()
     AGENT_ERROR = auto()
 
@@ -254,6 +262,7 @@ class Agent:
 
         # Track cumulative token usage across all iterations
         total_usage = TokenUsage()
+        nudges = 0
 
         for iteration in range(self.config.max_iterations):
             yield AgentEvent(type=EventType.ITERATION_START, data={"iteration": iteration + 1})
@@ -272,37 +281,17 @@ class Agent:
             self.conversation.messages.append(message)
             tool_calls = _parse_tool_calls_from_api(message.tool_calls or [])
             if not tool_calls:
-                # Check if this is an empty response (model just stopped)
-                is_empty_response = not full_response or not full_response.strip()
-
-                # Check if response looks like a malformed tool call (JSON with "query" key)
-                # This happens when the model outputs tool call arguments as plain text
-                looks_like_failed_tool_call = (full_response and "{" in full_response)
-
-                if is_empty_response or looks_like_failed_tool_call:
-                    # Model returned empty response or malformed tool call
-                    # Inject a continuation prompt to remind it to properly call submit_answer
-                    if looks_like_failed_tool_call:
-                        print("\n[DEBUG] Response looks like failed tool call "
-                              "- injecting continuation prompt")
-                    else:
-                        print("\n[DEBUG] Empty response detected "
-                              "- injecting continuation prompt")
-
+                # Only submit_answer counts, so remind a model that replied with nothing, with
+                # prose, or with a tool call written out as text.
+                must_submit = SUBMIT_TOOL_NAME in self.tools
+                if nudges < MAX_NUDGES and (must_submit or not full_response.strip()):
+                    nudges += 1
+                    yield AgentEvent(type=EventType.NUDGE, data={"response": full_response})
                     self.conversation.messages.append(
-                        ChatUserMessage(
-                            role="user",
-                            content=(
-                                "You must use the submit_answer TOOL to submit your "
-                                "answer - do not output JSON directly. "
-                                "Call the submit_answer tool now with your SQL query."
-                            ),
-                        )
+                        ChatUserMessage(role="user", content=_NUDGE_TEXT)
                     )
-                    # Continue to next iteration instead of returning
                     continue
 
-                # Non-empty response without tool calls - agent is done
                 yield AgentEvent(
                     type=EventType.AGENT_COMPLETE,
                     data={"response": full_response, "usage": total_usage},

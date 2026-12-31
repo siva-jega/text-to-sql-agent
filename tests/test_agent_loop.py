@@ -49,3 +49,20 @@ def test_odd_tool_arguments_become_messages_not_crashes() -> None:
     assert "must be a JSON object" in results[0]
     assert results[1:3] == ["7", ""]
     assert events[-1].type == EventType.AGENT_COMPLETE
+
+
+def test_plain_text_answer_is_nudged_towards_submit() -> None:
+    _, events = run(
+        [
+            reply(content="The answer is 42."),
+            tool_reply(("submit_answer", {"query": "SELECT 42"})),
+        ]
+    )
+    assert [e.type for e in events].count(EventType.NUDGE) == 1
+    assert events[-1].data["reason"] == "answer_submitted"
+
+
+def test_nudging_stops_so_a_stubborn_model_cannot_loop_forever() -> None:
+    _, events = run([reply(content="No.")] * 10)
+    assert [e.type for e in events].count(EventType.NUDGE) == 2
+    assert events[-1].data["response"] == "No."
