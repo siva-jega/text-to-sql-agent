@@ -17,6 +17,9 @@ from openrouter.types import UNSET
 from openrouter.utils import BackoffStrategy, RetryConfig
 
 API_KEY_ENV_VAR = "OPENROUTER_API_KEY"
+MODEL_ENV_VAR = "AGENT_MODEL"
+BASE_URL_ENV_VAR = "AGENT_BASE_URL"
+DEFAULT_MODEL = "openai/gpt-oss-120b:nitro"
 ENV_FILE = Path(__file__).parent.parent / ".env"
 
 
@@ -38,6 +41,11 @@ def _read_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def read_setting(name: str, default: str = "") -> str:
+    """Read a setting from the environment, or else from the .env file."""
+    return os.environ.get(name) or _read_env_file(ENV_FILE).get(name) or default
+
+
 def resolve_api_key(cli_value: str | None = None, env_file: Path = ENV_FILE) -> str:
     """Find the OpenRouter API key.
 
@@ -52,10 +60,13 @@ def resolve_api_key(cli_value: str | None = None, env_file: Path = ENV_FILE) -> 
         or os.environ.get(API_KEY_ENV_VAR)
         or _read_env_file(env_file).get(API_KEY_ENV_VAR)
     )
+    if not key and read_setting(BASE_URL_ENV_VAR):
+        return "local"  # Local servers such as Ollama do not check the key.
     if not key:
         raise MissingApiKeyError(
             f"No OpenRouter API key found. Add a line `{API_KEY_ENV_VAR}=your-key` to "
-            f"{env_file}, or export {API_KEY_ENV_VAR}, or pass --api-key."
+            f"{env_file}, or export {API_KEY_ENV_VAR}, or pass --api-key. "
+            f"To use a local model instead, set {BASE_URL_ENV_VAR} and {MODEL_ENV_VAR}."
         )
     return key
 
@@ -64,7 +75,9 @@ def resolve_api_key(cli_value: str | None = None, env_file: Path = ENV_FILE) -> 
 class OpenRouterConfig:
     """Model, routing and context settings shared by the interactive agent and evals."""
 
-    model: str = "openai/gpt-oss-120b:nitro"
+    model: str = field(default_factory=lambda: read_setting(MODEL_ENV_VAR, DEFAULT_MODEL))
+    # Any server with an OpenAI-compatible API. Empty means OpenRouter.
+    base_url: str = field(default_factory=lambda: read_setting(BASE_URL_ENV_VAR))
     api_key: str = field(default="", repr=False)
     max_tokens: int = 100000
     temperature: float = 0.6
@@ -72,7 +85,9 @@ class OpenRouterConfig:
     provider: ProviderPreferencesTypedDict = field(default_factory=ProviderPreferencesTypedDict)
     reasoning: ChatRequestReasoningTypedDict | None = None
     # A non-streaming request can wait for the entire completion before receiving data.
-    response_timeout: float = 120.0
+    response_timeout: float = field(
+        default_factory=lambda: float(read_setting("AGENT_TIMEOUT", "120"))
+    )
     # Context compression settings (reduces token usage on long conversations)
     compress_context: bool = False  # Enable context compression
     compress_keep_recent: int = 3  # Number of recent tool results to keep in full
@@ -115,6 +130,7 @@ class OpenRouterClient:
         self._http = httpx.Client(timeout=httpx.Timeout(config.response_timeout, connect=10.0))
         self._client = OpenRouter(
             api_key=config.api_key,
+            server_url=config.base_url or None,
             client=self._http,
             http_referer="https://github.com/hex-inc/ai-eng-takehome",
             x_open_router_title="Hex Takehome Agent",
