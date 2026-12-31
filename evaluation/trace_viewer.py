@@ -199,7 +199,7 @@ def load_traces(run_dir: Path) -> dict[str, list[dict[str, Any]]]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for path in sorted(run_dir.rglob("*.json")):
         try:
-            trace = json.loads(path.read_text())
+            trace = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
         if not isinstance(trace, dict) or "events" not in trace:
@@ -232,7 +232,7 @@ def build_report(run_dir: Path) -> Path:
         f"{''.join(sections)}</body></html>"
     )
     report = run_dir / REPORT_NAME
-    report.write_text(page)
+    report.write_text(page, encoding="utf-8")
     return report
 
 
