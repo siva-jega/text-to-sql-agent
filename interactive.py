@@ -22,25 +22,14 @@ from rich.prompt import Prompt
 
 from evaluation.compare import loosely_compare_dataframes
 from evaluation.evaluate import EvalCase, _dataframe_to_table, load_eval_cases
-from framework.agent import ANSWER_SUBMITTED_PREFIX, Agent, AgentEvent, EventType, Tool
+from framework.agent import ANSWER_SUBMITTED_PREFIX, Agent, AgentEvent, EventType
 from framework.database import DatabaseNotReadyError, check_database, execute_query
 from framework.llm import MissingApiKeyError, OpenRouterConfig, resolve_api_key
 from framework.stream_printer import StreamPrinter
+from tools.registry import all_tools
 from tools.submit_answer import SUBMIT_ANSWER
 
 EVAL_DATA_DIR = Path(__file__).parent / "evaluation" / "data"
-
-
-def create_tools() -> dict[str, Tool]:
-    """Create the tools for the agent.
-
-    Returns:
-        Dictionary mapping tool names to Tool instances.
-    """
-    return {
-        SUBMIT_ANSWER.name: SUBMIT_ANSWER,
-        # You can add your own tools here to test!
-    }
 
 
 def create_agent(api_key: str) -> Agent:
@@ -53,7 +42,7 @@ def create_agent(api_key: str) -> Agent:
         Configured Agent instance.
     """
     config = OpenRouterConfig(api_key=api_key)
-    tools = create_tools()
+    tools = all_tools()
     return Agent(config=config, tools=tools)
 
 
