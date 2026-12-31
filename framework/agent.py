@@ -20,10 +20,21 @@ from openrouter.components import (
 )
 
 from framework.llm import OpenRouterClient, OpenRouterConfig, TokenUsage
+from framework.prompt import build_system_prompt, starting_points
 
 # Prefix that indicates the agent should stop (answer was submitted)
 # This avoids global state - the tool result signals completion
 ANSWER_SUBMITTED_PREFIX = "ANSWER_SUBMITTED:"
+
+SUBMIT_TOOL_NAME = "submit_answer"
+REVIEW_TOOL_NAME = "xray_sql"
+XRAY_FAILED = "could not be X-rayed"
+MAX_NUDGES = 2
+TURN_WARNING = 3  # Start warning the model when this many turns remain.
+_NUDGE_TEXT = (
+    "Nothing has been submitted yet. Call the submit_answer tool with your final SQL query. "
+    "Do not write the query or the tool call as plain text."
+)
 
 type ToolFunction = Callable[..., str]
 
@@ -48,6 +59,7 @@ class EventType(Enum):
     # Agent loop events
     ITERATION_START = auto()
     ITERATION_END = auto()
+    NUDGE = auto()
     AGENT_COMPLETE = auto()
     AGENT_ERROR = auto()
 
@@ -200,9 +212,19 @@ class Agent:
             return f"Error: Unknown tool '{tool_call.name}'"
         tool = self.tools[tool_call.name]
         try:
-            return tool.function(**tool_call.arguments)
+            return str(tool.function(**tool_call.arguments))
         except Exception as e:
             return f"Error executing {tool_call.name}: {e}"
+
+    def _review(self, submission: ToolCall, question: str) -> str:
+        """Hold back the first unchecked answer and show the agent its X-ray instead."""
+        query = submission.arguments.get("query", "")
+        arguments = {"query": query, "question": question}
+        report = self._execute_tool(ToolCall(submission.id, REVIEW_TOOL_NAME, arguments))
+        return (
+            "Not submitted yet. Review this X-ray of your query first, then call submit_answer "
+            f"again with the same or a corrected query.\n\n{report}"
+        )
 
     def _response_events(
         self, choice: ChatChoice, content: str, usage: TokenUsage
@@ -233,27 +255,16 @@ class Agent:
             },
         )
 
-    def _get_system_message(self) -> str:
-        """Get the system message for the agent."""
-        return (
-            "You are an autonomous SQL agent. You must complete tasks independently "
-            "without asking the user for clarification or additional information. "
-            "Use the available tools to gather any information you need. "
-            "If you're uncertain, make your best assumptions and proceed.\n\n"
-            "CRITICAL: You MUST call the 'submit_answer' tool to complete EVERY task. "
-            "NEVER stop without calling submit_answer. Even if you've computed the answer, "
-            "you MUST submit it via submit_answer with a valid SQL query.\n\n"
-            "Do not provide answers as plain text - always use the submit_answer tool "
-            "with a valid SQL query that generates a dataframe with the intended answer."
-        )
-
     def run(self, prompt: str) -> Iterator[AgentEvent]:
         """Run model turns and tools for the prompt, yielding events as each step completes."""
         # Add the new user message to the ongoing conversation
-        self.conversation.messages.append(ChatUserMessage(role="user", content=prompt))
+        hints = starting_points(prompt) if "find_tables" in self.tools else ""
+        self.conversation.messages.append(ChatUserMessage(role="user", content=prompt + hints))
 
         # Track cumulative token usage across all iterations
         total_usage = TokenUsage()
+        nudges = 0
+        reviewed = False
 
         for iteration in range(self.config.max_iterations):
             yield AgentEvent(type=EventType.ITERATION_START, data={"iteration": iteration + 1})
@@ -272,37 +283,17 @@ class Agent:
             self.conversation.messages.append(message)
             tool_calls = _parse_tool_calls_from_api(message.tool_calls or [])
             if not tool_calls:
-                # Check if this is an empty response (model just stopped)
-                is_empty_response = not full_response or not full_response.strip()
-
-                # Check if response looks like a malformed tool call (JSON with "query" key)
-                # This happens when the model outputs tool call arguments as plain text
-                looks_like_failed_tool_call = (full_response and "{" in full_response)
-
-                if is_empty_response or looks_like_failed_tool_call:
-                    # Model returned empty response or malformed tool call
-                    # Inject a continuation prompt to remind it to properly call submit_answer
-                    if looks_like_failed_tool_call:
-                        print("\n[DEBUG] Response looks like failed tool call "
-                              "- injecting continuation prompt")
-                    else:
-                        print("\n[DEBUG] Empty response detected "
-                              "- injecting continuation prompt")
-
+                # Only submit_answer counts, so remind a model that replied with nothing, with
+                # prose, or with a tool call written out as text.
+                must_submit = SUBMIT_TOOL_NAME in self.tools
+                if nudges < MAX_NUDGES and (must_submit or not full_response.strip()):
+                    nudges += 1
+                    yield AgentEvent(type=EventType.NUDGE, data={"response": full_response})
                     self.conversation.messages.append(
-                        ChatUserMessage(
-                            role="user",
-                            content=(
-                                "You must use the submit_answer TOOL to submit your "
-                                "answer - do not output JSON directly. "
-                                "Call the submit_answer tool now with your SQL query."
-                            ),
-                        )
+                        ChatUserMessage(role="user", content=_NUDGE_TEXT)
                     )
-                    # Continue to next iteration instead of returning
                     continue
 
-                # Non-empty response without tool calls - agent is done
                 yield AgentEvent(
                     type=EventType.AGENT_COMPLETE,
                     data={"response": full_response, "usage": total_usage},
@@ -311,7 +302,7 @@ class Agent:
 
             yield AgentEvent(type=EventType.TOOL_CALL_START, data={"count": len(tool_calls)})
 
-            for tool_call in tool_calls:
+            for position, tool_call in enumerate(tool_calls):
                 yield AgentEvent(
                     type=EventType.TOOL_CALL_PARSED,
                     data={"name": tool_call.name, "arguments": tool_call.arguments},
@@ -320,11 +311,28 @@ class Agent:
                     type=EventType.TOOL_EXECUTION_START,
                     data={"name": tool_call.name},
                 )
-                tool_result = self._execute_tool(tool_call)
+                if tool_call.name == REVIEW_TOOL_NAME:
+                    reviewed = True
+                must_review = tool_call.name == SUBMIT_TOOL_NAME and not reviewed
+                if must_review and REVIEW_TOOL_NAME in self.tools:
+                    reviewed = True  # Only once, so a review can never block an answer.
+                    tool_result = self._review(tool_call, prompt)
+                else:
+                    tool_result = self._execute_tool(tool_call)
+                    if tool_call.name == REVIEW_TOOL_NAME and XRAY_FAILED in tool_result:
+                        reviewed = False  # A query that does not run has not been checked.
                 yield AgentEvent(
                     type=EventType.TOOL_EXECUTION_END,
                     data={"name": tool_call.name, "result": tool_result},
                 )
+
+                # Tell the model when time is short, on the last result of the turn.
+                turns_left = self.config.max_iterations - iteration - 1
+                is_last_call = position == len(tool_calls) - 1
+                submitted = tool_result.startswith(ANSWER_SUBMITTED_PREFIX)
+                can_submit = SUBMIT_TOOL_NAME in self.tools and not submitted
+                if is_last_call and can_submit and 0 < turns_left <= TURN_WARNING:
+                    tool_result += f"\n\n[{turns_left} turns left. Submit your best query now.]"
 
                 # Add tool result message with tool_call_id
                 self.conversation.messages.append(
@@ -336,7 +344,17 @@ class Agent:
                 )
 
                 # Check if this tool signals agent completion (e.g., answer submitted)
-                if tool_result.startswith(ANSWER_SUBMITTED_PREFIX):
+                if submitted:
+                    # The API rejects a conversation with unanswered tool calls, which would
+                    # break the user's next question in the REPL.
+                    for skipped in tool_calls[position + 1 :]:
+                        self.conversation.messages.append(
+                            ChatToolMessage(
+                                role="tool",
+                                content="Skipped: the answer was already submitted.",
+                                tool_call_id=skipped.id,
+                            )
+                        )
                     yield AgentEvent(
                         type=EventType.AGENT_COMPLETE,
                         data={
@@ -358,7 +376,7 @@ class Agent:
         """Reset the conversation to the initial state (with system message)."""
         self.conversation = Conversation()
         self.conversation.messages.append(
-            ChatSystemMessage(role="system", content=self._get_system_message())
+            ChatSystemMessage(role="system", content=build_system_prompt(set(self.tools)))
         )
 
 
@@ -377,8 +395,12 @@ def _parse_tool_calls_from_api(tool_calls_data: list[ChatToolCall]) -> list[Tool
 
     for tc in tool_calls_data:
         try:
-            arguments = json.loads(tc.function.arguments)
+            # Some models send an empty string or null for a tool that needs no arguments.
+            arguments = json.loads(tc.function.arguments or "{}") or {}
             error = None
+            if not isinstance(arguments, dict):
+                arguments = {}
+                error = "Tool arguments must be a JSON object."
         except json.JSONDecodeError as e:
             # Don't print to stdout, return error in ToolCall
             arguments = {}

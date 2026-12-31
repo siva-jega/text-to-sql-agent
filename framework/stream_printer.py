@@ -92,6 +92,13 @@ class StreamPrinter:
                     self.console.print(escape(f"[Tool Result] {name}:"), style="green")
                     self.console.print(escape(display_result))
 
+            case EventType.NUDGE:
+                self.console.print()
+                self.console.print(
+                    escape("[Nudge] No answer submitted yet, so the agent was reminded."),
+                    style="yellow",
+                )
+
             case EventType.AGENT_COMPLETE:
                 self.console.print()
                 self.console.print(escape("[Complete]"), style="magenta")

@@ -22,3 +22,9 @@ logs/
 
 # Database archive: download it from hex-inc/ai-eng-takehome (see README)
 hecks.duckdb.zip
+
+# Local clone of Hex's repo, used only to fetch the database archive
+/hex-upstream/
+
+# X-ray reports written by `uv run xray --html`
+/reports/

@@ -9,13 +9,16 @@ Example:
     ...     print(result.dataframe)
 """
 
+import threading
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
 import polars as pl
 import sqlglot
-from sqlglot.errors import ParseError
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
 
 # Path to the consolidated database file
 DATABASE_PATH = Path(__file__).parent.parent / "hecks.duckdb"
@@ -24,12 +27,26 @@ DATABASE_ZIP_PATH = DATABASE_PATH.with_name("hecks.duckdb.zip")
 _LFS_POINTER_PREFIX = b"version https://git-lfs"
 
 
+# Applied to every connection. DuckDB's read_only flag protects the database file only: a
+# query could still read any local file (including .env) or write one with COPY.
+_SANDBOX: dict[str, str | bool | int | float | list[str]] = {
+    "enable_external_access": False,
+    "lock_configuration": True,
+}
+
+
 class DatabaseNotReadyError(Exception):
     """Raised when hecks.duckdb is missing or cannot be opened."""
 
 
+def connect(database_path: Path | None = None) -> duckdb.DuckDBPyConnection:
+    """Open the database read-only, with no access to other files or the network."""
+    path = database_path or DATABASE_PATH
+    return duckdb.connect(str(path), read_only=True, config=_SANDBOX)
+
+
 def check_database(
-    database_path: Path = DATABASE_PATH,
+    database_path: Path | None = None,
     zip_path: Path = DATABASE_ZIP_PATH,
 ) -> int:
     """Confirm the database file is in place and opens.
@@ -40,6 +57,7 @@ def check_database(
     Raises:
         DatabaseNotReadyError: With the commands that fix the problem.
     """
+    database_path = database_path or DATABASE_PATH
     if not database_path.is_file():
         if zip_path.is_file():
             with open(zip_path, "rb") as f:
@@ -62,7 +80,7 @@ def check_database(
         )
 
     try:
-        conn = duckdb.connect(str(database_path), read_only=True)
+        conn = connect(database_path)
     except duckdb.Error as e:
         raise DatabaseNotReadyError(
             f"{database_path.name} exists but DuckDB cannot open it ({e}). "
@@ -77,27 +95,37 @@ def check_database(
         conn.close()
     return int(row[0]) if row else 0
 
+
 @dataclass
 class QueryValidationResult:
     """Result of SQL query validation."""
+
     is_valid: bool
     error_message: str | None = None
 
 
 def validate_query(query: str) -> QueryValidationResult:
-    """Validate a SQL query string using SQLGlot.
+    """Check that a string is exactly one readable SELECT query, using SQLGlot.
 
     Args:
         query: (Potentially invalid) SQL query string.
 
     Returns:
-        QueryValidationResult with is_valid=True if syntactically valid,
+        QueryValidationResult with is_valid=True for a single parseable SELECT,
         False with error_message otherwise.
     """
     try:
-        _ = sqlglot.parse_one(query, read="duckdb")
-    except ParseError as e:
+        statements = [s for s in sqlglot.parse(query, read="duckdb") if s is not None]
+    except SqlglotError as e:
         return QueryValidationResult(is_valid=False, error_message=str(e))
+    if len(statements) != 1:
+        return QueryValidationResult(
+            is_valid=False, error_message=f"Expected one SQL statement, found {len(statements)}."
+        )
+    if not isinstance(statements[0], exp.Query):
+        return QueryValidationResult(
+            is_valid=False, error_message="Only SELECT queries (including WITH) are allowed."
+        )
     return QueryValidationResult(is_valid=True)
 
 
@@ -124,13 +152,25 @@ class QueryExecutionResult:
         return self.is_success and self.dataframe is not None and self.dataframe.is_empty()
 
 
-def execute_query(query: str) -> QueryExecutionResult:
+def _unique_names(names: list[str]) -> list[str]:
+    """Rename repeated columns: Polars rejects `SELECT a.id, b.id`, which is valid SQL."""
+    unique: list[str] = []
+    for name in names:
+        candidate, suffix = name, 1
+        while candidate in unique:
+            candidate, suffix = f"{name}_{suffix}", suffix + 1
+        unique.append(candidate)
+    return unique
+
+
+def execute_query(query: str, timeout: float | None = None) -> QueryExecutionResult:
     """Execute a SQL query against the consolidated database.
 
     Queries should use schema.table syntax (e.g., "SELECT * FROM financial.account").
 
     Args:
         query: SQL query string with schema-qualified table names.
+        timeout: Seconds before the query is cancelled. None means no limit.
 
     Returns:
         QueryExecutionResult containing either:
@@ -145,57 +185,52 @@ def execute_query(query: str) -> QueryExecutionResult:
         ...     print(f"Error: {result.error_message}")
     """
     try:
-        conn = duckdb.connect(str(DATABASE_PATH), read_only=True)
+        conn = connect()
     except duckdb.Error as e:
         return QueryExecutionResult(dataframe=None, error_message=f"DuckDB error: {e}")
+    timer = threading.Timer(timeout, conn.interrupt) if timeout is not None else None
     try:
+        if timer:
+            timer.start()
         result = conn.execute(query)
-        df = pl.DataFrame(result.fetch_arrow_table())
+        table = result.fetch_arrow_table()
+        df = pl.DataFrame(table.rename_columns(_unique_names(table.column_names)))
         return QueryExecutionResult(dataframe=df)
+    except duckdb.InterruptException:
+        return QueryExecutionResult(
+            dataframe=None, error_message=f"Query cancelled after {timeout:g} seconds."
+        )
     except duckdb.Error as e:
         return QueryExecutionResult(dataframe=None, error_message=f"DuckDB error: {e}")
     except Exception as e:
         return QueryExecutionResult(dataframe=None, error_message=str(e))
     finally:
+        if timer:
+            timer.cancel()
+            timer.join()  # Never interrupt a connection that is already closed.
         conn.close()
 
 
-# Helper functions for listing schemas and tables
-# You can use these to make a tool if you like!
+# Helpers for exploring the warehouse. They raise duckdb.Error if the database cannot be
+# opened, so a broken setup is not mistaken for an empty warehouse.
+
 
 def list_schemas() -> list[str]:
-    """List all available schemas (databases) in the consolidated database.
-
-    Returns:
-        Sorted list of schema names.
-    """
-    try:
-        conn = duckdb.connect(str(DATABASE_PATH), read_only=True)
-        result = conn.execute("""
+    """List all schemas that contain tables, sorted by name."""
+    with closing(connect()) as conn:
+        rows = conn.execute("""
             SELECT DISTINCT table_schema
             FROM information_schema.tables
             WHERE table_schema NOT IN ('information_schema', 'pg_catalog')
             ORDER BY table_schema
         """).fetchall()
-        return [row[0] for row in result]
-    except Exception:
-        return []
-    finally:
-        conn.close()
+    return [row[0] for row in rows]
 
 
 def list_tables(schema_name: str) -> list[str] | None:
-    """List all tables in a schema.
-
-    Args:
-        schema_name: Name of the schema (e.g., "financial").
-
-    Returns:
-        List of table names, or None if schema not found.
-    """
-    try:
-        conn = duckdb.connect(str(DATABASE_PATH), read_only=True)
-        result = conn.execute(
+    """List the tables in a schema, or return None if there is no such schema."""
+    with closing(connect()) as conn:
+        rows = conn.execute(
             """
             SELECT table_name
             FROM information_schema.tables
@@ -204,27 +239,13 @@ def list_tables(schema_name: str) -> list[str] | None:
             """,
             [schema_name],
         ).fetchall()
-        return [row[0] for row in result]
-    except Exception:
-        return []
-    finally:
-        conn.close()
+    return [row[0] for row in rows] or None
+
 
 def describe_table(schema_name: str, table_name: str) -> list[str]:
-    """Describe a table's columns with their types.
-
-    Args:
-        schema_name: Name of the schema (e.g., "financial").
-        table_name: Name of the table (e.g., "account").
-
-    Returns:
-        List of column descriptions in "name (TYPE)" format, or empty list if not found.
-    """
-    try:
-        conn = duckdb.connect(str(DATABASE_PATH), read_only=True)
-        # Use information_schema for reliable column lookup
-        # (DESCRIBE doesn't support parameterized identifiers)
-        result = conn.execute(
+    """List a table's columns as "name (TYPE, nullable)", or [] if there is no such table."""
+    with closing(connect()) as conn:
+        rows = conn.execute(
             """
             SELECT column_name, data_type, is_nullable
             FROM information_schema.columns
@@ -233,13 +254,7 @@ def describe_table(schema_name: str, table_name: str) -> list[str]:
             """,
             [schema_name, table_name],
         ).fetchall()
-        # Format as "column_name (TYPE, nullable)" for clarity
-        columns: list[str] = []
-        for col_name, data_type, is_nullable in result:
-            nullable_str = ", nullable" if is_nullable == "YES" else ""
-            columns.append(f"{col_name} ({data_type}{nullable_str})")
-        return columns
-    except Exception:
-        return []
-    finally:
-        conn.close()
+    return [
+        f"{name} ({data_type}{', nullable' if nullable == 'YES' else ''})"
+        for name, data_type, nullable in rows
+    ]

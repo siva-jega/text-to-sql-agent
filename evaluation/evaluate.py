@@ -67,7 +67,7 @@ from evaluation.trace_viewer import build_report
 from framework.agent import ANSWER_SUBMITTED_PREFIX, Agent, AgentEvent, EventType, Tool
 from framework.database import DatabaseNotReadyError, check_database, execute_query
 from framework.llm import MissingApiKeyError, OpenRouterConfig, TokenUsage, resolve_api_key
-from tools.submit_answer import SUBMIT_ANSWER
+from tools.registry import all_tools
 
 # =============================================================================
 # Evaluation Configuration
@@ -161,11 +161,7 @@ def create_tools() -> dict[str, Tool]:
     Returns:
         A dictionary mapping tool names to Tool objects.
     """
-    return {
-        SUBMIT_ANSWER.name: SUBMIT_ANSWER,
-        # Add your custom tools here:
-        # MY_TOOL.name: MY_TOOL,
-    }
+    return all_tools()
 
 
 # =============================================================================

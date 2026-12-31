@@ -22,25 +22,17 @@ from rich.prompt import Prompt
 
 from evaluation.compare import loosely_compare_dataframes
 from evaluation.evaluate import EvalCase, _dataframe_to_table, load_eval_cases
-from framework.agent import ANSWER_SUBMITTED_PREFIX, Agent, AgentEvent, EventType, Tool
+from framework.agent import ANSWER_SUBMITTED_PREFIX, Agent, AgentEvent, EventType
 from framework.database import DatabaseNotReadyError, check_database, execute_query
+from framework.guides import load_guides
 from framework.llm import MissingApiKeyError, OpenRouterConfig, resolve_api_key
 from framework.stream_printer import StreamPrinter
+from framework.xray import xray
+from framework.xray_report import to_terminal
+from tools.registry import all_tools
 from tools.submit_answer import SUBMIT_ANSWER
 
 EVAL_DATA_DIR = Path(__file__).parent / "evaluation" / "data"
-
-
-def create_tools() -> dict[str, Tool]:
-    """Create the tools for the agent.
-
-    Returns:
-        Dictionary mapping tool names to Tool instances.
-    """
-    return {
-        SUBMIT_ANSWER.name: SUBMIT_ANSWER,
-        # You can add your own tools here to test!
-    }
 
 
 def create_agent(api_key: str) -> Agent:
@@ -53,7 +45,7 @@ def create_agent(api_key: str) -> Agent:
         Configured Agent instance.
     """
     config = OpenRouterConfig(api_key=api_key)
-    tools = create_tools()
+    tools = all_tools()
     return Agent(config=config, tools=tools)
 
 
@@ -155,6 +147,16 @@ def show_submission(query: str, case: EvalCase | None, console: Console) -> None
         console.print(f"[dim]Gold query: {case.gold_query}[/dim]")
 
 
+def show_xray(answer: tuple[str, str] | None, console: Console) -> None:
+    """X-ray the last answer, given as (question, SQL)."""
+    if answer is None:
+        console.print("[yellow]Ask a question first, then type /xray.[/yellow]\n")
+        return
+    question, query = answer
+    console.print(to_terminal(xray(query, question=question, guides=load_guides())))
+    console.print()
+
+
 def print_welcome(console: Console) -> None:
     """Print a welcome message and usage instructions."""
     welcome_text = (
@@ -166,6 +168,7 @@ def print_welcome(console: Console) -> None:
         "  [yellow]quit[/yellow] or [yellow]exit[/yellow] - Exit the REPL\n"
         "  [yellow]reset[/yellow] - Reset the conversation history\n"
         "  [yellow]/eval 3[/yellow] - Ask hard eval case 3 and score the answer\n"
+        "  [yellow]/xray[/yellow] - Show what each clause of the last answer does, and why\n"
         "  [yellow]help[/yellow] - Show this help message"
     )
     console.print(Panel(welcome_text, title="Welcome", border_style="blue"))
@@ -179,6 +182,7 @@ def print_help(console: Console) -> None:
         "  [yellow]reset[/yellow] - Clear conversation history and start fresh\n"
         "  [yellow]/eval <n>[/yellow] - Ask hard eval case n in a fresh conversation\n"
         "  [yellow]/eval easy <n>[/yellow] - Ask easy eval case n in a fresh conversation\n"
+        "  [yellow]/xray[/yellow] - Test every clause of the last answer and cite its rule\n"
         "  [yellow]help[/yellow] - Display this help message\n\n"
         "[bold]Tips:[/bold]\n"
         "  - The REPL runs every submitted query and prints the result\n"
@@ -238,6 +242,7 @@ def _run_session(
     console: Console,
 ) -> None:
     """Read prompts and show each model turn and tool result until the user exits."""
+    last_answer: tuple[str, str] | None = None
     while True:
         try:
             # Get user input
@@ -258,6 +263,9 @@ def _run_session(
                 continue
             elif command == "help":
                 print_help(console)
+                continue
+            elif command == "/xray":
+                show_xray(last_answer, console)
                 continue
 
             # `/eval <n>` asks an eval case in a fresh conversation
@@ -284,6 +292,7 @@ def _run_session(
 
             # Run whatever the agent submitted, and score it if this is an eval case
             if submitted:
+                last_answer = (user_input, submitted[-1])
                 show_submission(submitted[-1], case, console)
                 console.print()
 
