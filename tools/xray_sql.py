@@ -2,7 +2,7 @@
 
 from framework.agent import Tool
 from framework.guides import load_guides
-from framework.xray import Finding, Impact, summarize, xray
+from framework.xray import Finding, Impact, size, summarize, xray
 
 
 def _advice(finding: Finding) -> str:
@@ -24,7 +24,7 @@ def xray_sql(query: str, question: str = "") -> str:
     report = xray(query, question=question, guides=load_guides())
     if report.error:
         return summarize(report)
-    lines = [f"{report.rows} rows, {report.columns} columns. {summarize(report)}"]
+    lines = [f"{size(report)}. {summarize(report)}"]
     if not report.stable:
         lines.append("CHECK: running it twice gave different answers. Add a full tie-break.")
     for finding in report.findings:

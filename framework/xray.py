@@ -169,12 +169,19 @@ def _probe(
     change(twin)
     return Probe(
         kind=kind,
-        clause=target.sql(DIALECT),
+        clause=_readable(target),
         question=question,
         sql=changed.sql(DIALECT),
         literals=tuple(dict.fromkeys(n.name for n in target.find_all(exp.Literal))),
         columns=tuple(dict.fromkeys(n.name for n in target.find_all(exp.Column))),
     )
+
+
+def _readable(node: exp.Expression) -> str:
+    """Print a clause the way people write it: SQLGlot turns IS NOT NULL into NOT ... IS NULL."""
+    if isinstance(node, exp.Not) and isinstance(node.this, exp.Is):
+        return f"{node.this.this.sql(DIALECT)} IS NOT {node.this.expression.sql(DIALECT)}"
+    return node.sql(DIALECT)
 
 
 def _conditions(node: exp.Expression) -> Iterator[exp.Expression]:
@@ -316,7 +323,10 @@ def _compare(
         return Finding(probe, Impact.NONE, "The answer stays exactly the same.")
     if original.shape == (1, 1) and outcome.dataframe.shape == (1, 1):
         old, new = original.item(), outcome.dataframe.item()
-        return Finding(probe, Impact.CHANGES, f"{_show(old)} becomes {_show(new)}.", 1.0)
+        texts = [_show(old), _show(new)]
+        if texts[0] == texts[1]:  # Too close to tell apart when rounded.
+            texts = [str(old), str(new)]
+        return Finding(probe, Impact.CHANGES, f"{texts[0]} becomes {texts[1]}.", 1.0)
 
     lost = (before - after).total()
     added = after.total() - before.total()
@@ -333,6 +343,13 @@ def _show(value: object) -> str:
     return f"{value:,}" if isinstance(value, int) else str(value)
 
 
+def size(report: XRay) -> str:
+    """Describe the size of the result, such as "1 row, 2 columns"."""
+    rows = "row" if report.rows == 1 else "rows"
+    columns = "column" if report.columns == 1 else "columns"
+    return f"{report.rows:,} {rows}, {report.columns} {columns}"
+
+
 def summarize(report: XRay) -> str:
     """Describe the whole report in one sentence."""
     if report.error:
@@ -340,7 +357,7 @@ def summarize(report: XRay) -> str:
     total: Sequence[Finding] = report.findings
     text = (
         f"{report.count(Impact.CHANGES)} of {len(total)} tested clauses change the answer, "
-        f"{report.count(Impact.NONE)} have no effect"
+        f"{report.count(Impact.NONE)} made no difference"
     )
     if unknown := report.count(Impact.UNKNOWN):
         text += f", {unknown} could not be tested"

@@ -22,7 +22,8 @@ def test_filter_that_matters_and_filter_that_does_not(warehouse: Path) -> None:
     assert matters.impact == Impact.CHANGES
     assert matters.detail == "120.51 becomes 170.51."
     assert pointless.impact == Impact.NONE
-    assert summarize(report) == "1 of 2 tested clauses change the answer, 1 have no effect."
+    assert pointless.probe.clause == "order_id IS NOT NULL"
+    assert summarize(report) == "1 of 2 tested clauses change the answer, 1 made no difference."
 
 
 def test_boundary_reports_rows_exactly_on_the_limit(warehouse: Path) -> None:
