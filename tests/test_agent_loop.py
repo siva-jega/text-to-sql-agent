@@ -66,3 +66,15 @@ def test_nudging_stops_so_a_stubborn_model_cannot_loop_forever() -> None:
     _, events = run([reply(content="No.")] * 10)
     assert [e.type for e in events].count(EventType.NUDGE) == 2
     assert events[-1].data["response"] == "No."
+
+
+def test_model_is_warned_before_it_runs_out_of_turns() -> None:
+    agent, events = run([tool_reply(("echo", {"text": "hi"}))] * 4, max_iterations=4)
+    warnings = [
+        str(m.content)
+        for m in agent.conversation.messages
+        if isinstance(m, ChatToolMessage) and "turns left" in str(m.content)
+    ]
+    assert len(warnings) == 3
+    assert "3 turns left" in warnings[0]
+    assert events[-1].type == EventType.AGENT_ERROR

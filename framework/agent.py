@@ -27,6 +27,7 @@ ANSWER_SUBMITTED_PREFIX = "ANSWER_SUBMITTED:"
 
 SUBMIT_TOOL_NAME = "submit_answer"
 MAX_NUDGES = 2
+TURN_WARNING = 3  # Start warning the model when this many turns remain.
 _NUDGE_TEXT = (
     "Nothing has been submitted yet. Call the submit_answer tool with your final SQL query. "
     "Do not write the query or the tool call as plain text."
@@ -315,6 +316,13 @@ class Agent:
                     data={"name": tool_call.name, "result": tool_result},
                 )
 
+                # Tell the model when time is short, on the last result of the turn.
+                turns_left = self.config.max_iterations - iteration - 1
+                is_last_call = position == len(tool_calls) - 1
+                submitted = tool_result.startswith(ANSWER_SUBMITTED_PREFIX)
+                if is_last_call and not submitted and 0 < turns_left <= TURN_WARNING:
+                    tool_result += f"\n\n[{turns_left} turns left. Submit your best query now.]"
+
                 # Add tool result message with tool_call_id
                 self.conversation.messages.append(
                     ChatToolMessage(
@@ -325,7 +333,7 @@ class Agent:
                 )
 
                 # Check if this tool signals agent completion (e.g., answer submitted)
-                if tool_result.startswith(ANSWER_SUBMITTED_PREFIX):
+                if submitted:
                     # The API rejects a conversation with unanswered tool calls, which would
                     # break the user's next question in the REPL.
                     for skipped in tool_calls[position + 1 :]:
