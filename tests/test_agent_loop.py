@@ -1,0 +1,38 @@
+"""The agent loop must survive the awkward replies that real models send."""
+
+from contextlib import closing
+from unittest.mock import patch
+
+from openrouter.chat import Chat
+from openrouter.components import ChatResult, ChatToolMessage
+
+from framework.agent import Agent, AgentEvent, EventType, Tool
+from framework.llm import OpenRouterConfig
+from tests.helpers import reply, tool_reply
+
+ECHO = Tool(name="echo", description="", parameters={}, function=lambda text="": text)
+SUBMIT = Tool(
+    name="submit_answer",
+    description="",
+    parameters={},
+    function=lambda query: f"ANSWER_SUBMITTED:{query}",
+)
+
+
+def run(replies: list[ChatResult], max_iterations: int = 10) -> tuple[Agent, list[AgentEvent]]:
+    """Run the agent against scripted replies."""
+    config = OpenRouterConfig(api_key="test", max_iterations=max_iterations)
+    agent = Agent(config, {"echo": ECHO, SUBMIT.name: SUBMIT})
+    with closing(agent.client), patch.object(Chat, "send", side_effect=replies):
+        return agent, list(agent.run("question"))
+
+
+def test_every_tool_call_gets_an_answer_even_after_submission() -> None:
+    agent, events = run(
+        [tool_reply(("submit_answer", {"query": "SELECT 1"}), ("echo", {"text": "late"}))]
+    )
+    answered = {
+        m.tool_call_id for m in agent.conversation.messages if isinstance(m, ChatToolMessage)
+    }
+    assert answered == {"call-0", "call-1"}
+    assert events[-1].type == EventType.AGENT_COMPLETE

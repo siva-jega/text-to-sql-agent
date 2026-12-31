@@ -311,7 +311,7 @@ class Agent:
 
             yield AgentEvent(type=EventType.TOOL_CALL_START, data={"count": len(tool_calls)})
 
-            for tool_call in tool_calls:
+            for position, tool_call in enumerate(tool_calls):
                 yield AgentEvent(
                     type=EventType.TOOL_CALL_PARSED,
                     data={"name": tool_call.name, "arguments": tool_call.arguments},
@@ -337,6 +337,16 @@ class Agent:
 
                 # Check if this tool signals agent completion (e.g., answer submitted)
                 if tool_result.startswith(ANSWER_SUBMITTED_PREFIX):
+                    # The API rejects a conversation with unanswered tool calls, which would
+                    # break the user's next question in the REPL.
+                    for skipped in tool_calls[position + 1 :]:
+                        self.conversation.messages.append(
+                            ChatToolMessage(
+                                role="tool",
+                                content="Skipped: the answer was already submitted.",
+                                tool_call_id=skipped.id,
+                            )
+                        )
                     yield AgentEvent(
                         type=EventType.AGENT_COMPLETE,
                         data={
