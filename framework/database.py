@@ -24,8 +24,22 @@ DATABASE_ZIP_PATH = DATABASE_PATH.with_name("hecks.duckdb.zip")
 _LFS_POINTER_PREFIX = b"version https://git-lfs"
 
 
+# Applied to every connection. DuckDB's read_only flag protects the database file only: a
+# query could still read any local file (including .env) or write one with COPY.
+_SANDBOX: dict[str, str | bool | int | float | list[str]] = {
+    "enable_external_access": False,
+    "lock_configuration": True,
+}
+
+
 class DatabaseNotReadyError(Exception):
     """Raised when hecks.duckdb is missing or cannot be opened."""
+
+
+def connect(database_path: Path | None = None) -> duckdb.DuckDBPyConnection:
+    """Open the database read-only, with no access to other files or the network."""
+    path = database_path or DATABASE_PATH
+    return duckdb.connect(str(path), read_only=True, config=_SANDBOX)
 
 
 def check_database(
@@ -62,7 +76,7 @@ def check_database(
         )
 
     try:
-        conn = duckdb.connect(str(database_path), read_only=True)
+        conn = connect(database_path)
     except duckdb.Error as e:
         raise DatabaseNotReadyError(
             f"{database_path.name} exists but DuckDB cannot open it ({e}). "
@@ -145,7 +159,7 @@ def execute_query(query: str) -> QueryExecutionResult:
         ...     print(f"Error: {result.error_message}")
     """
     try:
-        conn = duckdb.connect(str(DATABASE_PATH), read_only=True)
+        conn = connect()
     except duckdb.Error as e:
         return QueryExecutionResult(dataframe=None, error_message=f"DuckDB error: {e}")
     try:
@@ -170,7 +184,7 @@ def list_schemas() -> list[str]:
         Sorted list of schema names.
     """
     try:
-        conn = duckdb.connect(str(DATABASE_PATH), read_only=True)
+        conn = connect()
         result = conn.execute("""
             SELECT DISTINCT table_schema
             FROM information_schema.tables
@@ -194,7 +208,7 @@ def list_tables(schema_name: str) -> list[str] | None:
         List of table names, or None if schema not found.
     """
     try:
-        conn = duckdb.connect(str(DATABASE_PATH), read_only=True)
+        conn = connect()
         result = conn.execute(
             """
             SELECT table_name
@@ -221,7 +235,7 @@ def describe_table(schema_name: str, table_name: str) -> list[str]:
         List of column descriptions in "name (TYPE)" format, or empty list if not found.
     """
     try:
-        conn = duckdb.connect(str(DATABASE_PATH), read_only=True)
+        conn = connect()
         # Use information_schema for reliable column lookup
         # (DESCRIBE doesn't support parameterized identifiers)
         result = conn.execute(
