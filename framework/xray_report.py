@@ -1,6 +1,7 @@
 """Show an X-ray in the terminal, or save it as one self-contained HTML page."""
 
 from html import escape
+from textwrap import shorten
 
 from rich.console import Group, RenderableType
 from rich.syntax import Syntax
@@ -67,7 +68,10 @@ def _footer(report: XRay) -> str:
         lines.append(f"{report.skipped} more clauses were not tested.")
     if report.overlooked:
         lines.append("\nRules this query may have missed:")
-        lines += [f"  {rule.citation}: {rule.text}" for rule in report.overlooked]
+        lines += [
+            f"  {rule.citation}: {shorten(rule.text, 150, placeholder='...')}"
+            for rule in report.overlooked
+        ]
     return "\n".join(lines)
 
 
