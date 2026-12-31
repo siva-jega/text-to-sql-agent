@@ -36,6 +36,8 @@ def xray_sql(query: str, question: str = "") -> str:
     if report.overlooked:
         lines.append("CHECK: these rules are about columns your conditions do not mention:")
         lines += [f"- {rule.citation}: {rule.text}" for rule in report.overlooked]
+        guides = sorted({rule.guide for rule in report.overlooked})
+        lines.append(f"If you have not read the full rules: read_guide({' or '.join(guides)})")
     if report.skipped:
         lines.append(f"{report.skipped} more clauses were not tested.")
     return "\n".join(lines)

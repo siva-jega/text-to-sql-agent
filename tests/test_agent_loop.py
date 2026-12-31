@@ -1,5 +1,6 @@
 """The agent loop must survive the awkward replies that real models send."""
 
+from collections.abc import Sequence
 from contextlib import closing
 from unittest.mock import patch
 
@@ -19,10 +20,12 @@ SUBMIT = Tool(
 )
 
 
-def run(replies: list[ChatResult], max_iterations: int = 10) -> tuple[Agent, list[AgentEvent]]:
+def run(
+    replies: list[ChatResult], max_iterations: int = 10, extra: Sequence[Tool] = ()
+) -> tuple[Agent, list[AgentEvent]]:
     """Run the agent against scripted replies."""
     config = OpenRouterConfig(api_key="test", max_iterations=max_iterations)
-    agent = Agent(config, {"echo": ECHO, SUBMIT.name: SUBMIT})
+    agent = Agent(config, {tool.name: tool for tool in (ECHO, SUBMIT, *extra)})
     with closing(agent.client), patch.object(Chat, "send", side_effect=replies):
         return agent, list(agent.run("question"))
 
@@ -78,3 +81,31 @@ def test_model_is_warned_before_it_runs_out_of_turns() -> None:
     assert len(warnings) == 3
     assert "3 turns left" in warnings[0]
     assert events[-1].type == EventType.AGENT_ERROR
+
+
+def test_first_unchecked_answer_is_reviewed_once() -> None:
+    seen: list[tuple[str, str]] = []
+
+    def fake_xray(query: str, question: str) -> str:
+        seen.append((query, question))
+        return "CHECK: something"
+
+    review = Tool(name="xray_sql", description="", parameters={}, function=fake_xray)
+    submit = ("submit_answer", {"query": "SELECT 1"})
+    _, events = run([tool_reply(submit), tool_reply(submit)], extra=[review])
+    results = [e.data["result"] for e in events if e.type == EventType.TOOL_EXECUTION_END]
+    assert results[0].startswith("Not submitted yet") and "CHECK: something" in results[0]
+    assert results[1] == "ANSWER_SUBMITTED:SELECT 1"
+    assert seen == [("SELECT 1", "question")]
+
+
+def test_no_review_when_the_agent_already_ran_the_xray() -> None:
+    review = Tool(name="xray_sql", description="", parameters={}, function=lambda **_: "ok")
+    _, events = run(
+        [
+            tool_reply(("xray_sql", {"query": "SELECT 1", "question": "q"})),
+            tool_reply(("submit_answer", {"query": "SELECT 1"})),
+        ],
+        extra=[review],
+    )
+    assert events[-1].data["reason"] == "answer_submitted"

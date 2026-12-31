@@ -27,6 +27,7 @@ from framework.prompt import build_system_prompt
 ANSWER_SUBMITTED_PREFIX = "ANSWER_SUBMITTED:"
 
 SUBMIT_TOOL_NAME = "submit_answer"
+REVIEW_TOOL_NAME = "xray_sql"
 MAX_NUDGES = 2
 TURN_WARNING = 3  # Start warning the model when this many turns remain.
 _NUDGE_TEXT = (
@@ -214,6 +215,16 @@ class Agent:
         except Exception as e:
             return f"Error executing {tool_call.name}: {e}"
 
+    def _review(self, submission: ToolCall, question: str) -> str:
+        """Hold back the first unchecked answer and show the agent its X-ray instead."""
+        query = submission.arguments.get("query", "")
+        arguments = {"query": query, "question": question}
+        report = self._execute_tool(ToolCall(submission.id, REVIEW_TOOL_NAME, arguments))
+        return (
+            "Not submitted yet. Review this X-ray of your query first, then call submit_answer "
+            f"again with the same or a corrected query.\n\n{report}"
+        )
+
     def _response_events(
         self, choice: ChatChoice, content: str, usage: TokenUsage
     ) -> Iterator[AgentEvent]:
@@ -251,6 +262,7 @@ class Agent:
         # Track cumulative token usage across all iterations
         total_usage = TokenUsage()
         nudges = 0
+        reviewed = False
 
         for iteration in range(self.config.max_iterations):
             yield AgentEvent(type=EventType.ITERATION_START, data={"iteration": iteration + 1})
@@ -297,7 +309,14 @@ class Agent:
                     type=EventType.TOOL_EXECUTION_START,
                     data={"name": tool_call.name},
                 )
-                tool_result = self._execute_tool(tool_call)
+                if tool_call.name == REVIEW_TOOL_NAME:
+                    reviewed = True
+                must_review = tool_call.name == SUBMIT_TOOL_NAME and not reviewed
+                if must_review and REVIEW_TOOL_NAME in self.tools:
+                    reviewed = True  # Only once, so a review can never block an answer.
+                    tool_result = self._review(tool_call, prompt)
+                else:
+                    tool_result = self._execute_tool(tool_call)
                 yield AgentEvent(
                     type=EventType.TOOL_EXECUTION_END,
                     data={"name": tool_call.name, "result": tool_result},
