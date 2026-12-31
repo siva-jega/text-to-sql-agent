@@ -2,6 +2,9 @@
 
 from pathlib import Path
 
+import duckdb
+import pytest
+
 from framework import database
 
 
@@ -28,3 +31,18 @@ def test_normal_queries_still_work(warehouse: Path) -> None:
     result = database.execute_query("SELECT COUNT(*) AS n FROM shop.orders")
     assert result.dataframe is not None
     assert result.dataframe.item() == 5
+
+
+def test_schema_helpers(warehouse: Path) -> None:
+    assert database.list_schemas() == ["shop"]
+    assert database.list_tables("shop") == ["customers", "orders"]
+    assert database.list_tables("nope") is None
+    assert database.describe_table("shop", "orders")[0] == "order_id (INTEGER, nullable)"
+
+
+def test_schema_helpers_report_a_missing_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "missing.duckdb")
+    with pytest.raises(duckdb.Error):
+        database.list_schemas()

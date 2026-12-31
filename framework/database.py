@@ -9,6 +9,7 @@ Example:
     ...     print(result.dataframe)
 """
 
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -174,42 +175,26 @@ def execute_query(query: str) -> QueryExecutionResult:
         conn.close()
 
 
-# Helper functions for listing schemas and tables
-# You can use these to make a tool if you like!
+# Helpers for exploring the warehouse. They raise duckdb.Error if the database cannot be
+# opened, so a broken setup is not mistaken for an empty warehouse.
+
 
 def list_schemas() -> list[str]:
-    """List all available schemas (databases) in the consolidated database.
-
-    Returns:
-        Sorted list of schema names.
-    """
-    try:
-        conn = connect()
-        result = conn.execute("""
+    """List all schemas that contain tables, sorted by name."""
+    with closing(connect()) as conn:
+        rows = conn.execute("""
             SELECT DISTINCT table_schema
             FROM information_schema.tables
             WHERE table_schema NOT IN ('information_schema', 'pg_catalog')
             ORDER BY table_schema
         """).fetchall()
-        return [row[0] for row in result]
-    except Exception:
-        return []
-    finally:
-        conn.close()
+    return [row[0] for row in rows]
 
 
 def list_tables(schema_name: str) -> list[str] | None:
-    """List all tables in a schema.
-
-    Args:
-        schema_name: Name of the schema (e.g., "financial").
-
-    Returns:
-        List of table names, or None if schema not found.
-    """
-    try:
-        conn = connect()
-        result = conn.execute(
+    """List the tables in a schema, or return None if there is no such schema."""
+    with closing(connect()) as conn:
+        rows = conn.execute(
             """
             SELECT table_name
             FROM information_schema.tables
@@ -218,27 +203,13 @@ def list_tables(schema_name: str) -> list[str] | None:
             """,
             [schema_name],
         ).fetchall()
-        return [row[0] for row in result]
-    except Exception:
-        return []
-    finally:
-        conn.close()
+    return [row[0] for row in rows] or None
+
 
 def describe_table(schema_name: str, table_name: str) -> list[str]:
-    """Describe a table's columns with their types.
-
-    Args:
-        schema_name: Name of the schema (e.g., "financial").
-        table_name: Name of the table (e.g., "account").
-
-    Returns:
-        List of column descriptions in "name (TYPE)" format, or empty list if not found.
-    """
-    try:
-        conn = connect()
-        # Use information_schema for reliable column lookup
-        # (DESCRIBE doesn't support parameterized identifiers)
-        result = conn.execute(
+    """List a table's columns as "name (TYPE, nullable)", or [] if there is no such table."""
+    with closing(connect()) as conn:
+        rows = conn.execute(
             """
             SELECT column_name, data_type, is_nullable
             FROM information_schema.columns
@@ -247,13 +218,7 @@ def describe_table(schema_name: str, table_name: str) -> list[str]:
             """,
             [schema_name, table_name],
         ).fetchall()
-        # Format as "column_name (TYPE, nullable)" for clarity
-        columns: list[str] = []
-        for col_name, data_type, is_nullable in result:
-            nullable_str = ", nullable" if is_nullable == "YES" else ""
-            columns.append(f"{col_name} ({data_type}{nullable_str})")
-        return columns
-    except Exception:
-        return []
-    finally:
-        conn.close()
+    return [
+        f"{name} ({data_type}{', nullable' if nullable == 'YES' else ''})"
+        for name, data_type, nullable in rows
+    ]
