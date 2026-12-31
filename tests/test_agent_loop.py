@@ -36,3 +36,16 @@ def test_every_tool_call_gets_an_answer_even_after_submission() -> None:
     }
     assert answered == {"call-0", "call-1"}
     assert events[-1].type == EventType.AGENT_COMPLETE
+
+
+def test_odd_tool_arguments_become_messages_not_crashes() -> None:
+    _, events = run(
+        [
+            tool_reply(("echo", ["not", "an", "object"]), ("echo", {"text": 7}), ("echo", None)),
+            tool_reply(("submit_answer", {"query": "SELECT 1"})),
+        ]
+    )
+    results = [e.data["result"] for e in events if e.type == EventType.TOOL_EXECUTION_END]
+    assert "must be a JSON object" in results[0]
+    assert results[1:3] == ["7", ""]
+    assert events[-1].type == EventType.AGENT_COMPLETE

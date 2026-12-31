@@ -200,7 +200,7 @@ class Agent:
             return f"Error: Unknown tool '{tool_call.name}'"
         tool = self.tools[tool_call.name]
         try:
-            return tool.function(**tool_call.arguments)
+            return str(tool.function(**tool_call.arguments))
         except Exception as e:
             return f"Error executing {tool_call.name}: {e}"
 
@@ -387,8 +387,12 @@ def _parse_tool_calls_from_api(tool_calls_data: list[ChatToolCall]) -> list[Tool
 
     for tc in tool_calls_data:
         try:
-            arguments = json.loads(tc.function.arguments)
+            # Some models send an empty string or null for a tool that needs no arguments.
+            arguments = json.loads(tc.function.arguments or "{}") or {}
             error = None
+            if not isinstance(arguments, dict):
+                arguments = {}
+                error = "Tool arguments must be a JSON object."
         except json.JSONDecodeError as e:
             # Don't print to stdout, return error in ToolCall
             arguments = {}
