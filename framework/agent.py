@@ -20,7 +20,7 @@ from openrouter.components import (
 )
 
 from framework.llm import OpenRouterClient, OpenRouterConfig, TokenUsage
-from framework.prompt import build_system_prompt
+from framework.prompt import build_system_prompt, starting_points
 
 # Prefix that indicates the agent should stop (answer was submitted)
 # This avoids global state - the tool result signals completion
@@ -258,7 +258,8 @@ class Agent:
     def run(self, prompt: str) -> Iterator[AgentEvent]:
         """Run model turns and tools for the prompt, yielding events as each step completes."""
         # Add the new user message to the ongoing conversation
-        self.conversation.messages.append(ChatUserMessage(role="user", content=prompt))
+        hints = starting_points(prompt) if "find_tables" in self.tools else ""
+        self.conversation.messages.append(ChatUserMessage(role="user", content=prompt + hints))
 
         # Track cumulative token usage across all iterations
         total_usage = TokenUsage()

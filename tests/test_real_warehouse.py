@@ -1,10 +1,15 @@
 """Checks against the real database. Skipped when hecks.duckdb is not downloaded."""
 
+import re
+
 import pytest
+import sqlglot
+from sqlglot import exp
 
 from evaluation.evaluate import load_eval_cases
 from framework.database import DATABASE_PATH
 from framework.guides import GUIDES_DIR, load_guides
+from framework.prompt import starting_points
 from framework.xray import Impact, xray
 
 pytestmark = pytest.mark.skipif(
@@ -32,3 +37,16 @@ def test_the_average_charge_example_from_the_readme() -> None:
         "credit_card_operations.md:7",
         "credit_card_operations.md:8",
     ]
+
+
+def test_search_hits_include_the_right_schema_for_almost_every_question() -> None:
+    found = 0
+    for case in CASES:
+        tables = sqlglot.parse_one(case.gold_query, read="duckdb").find_all(exp.Table)
+        hints = starting_points(case.prompt).lower()
+        found += all(
+            f"table {t.db.lower()}." in hints or re.search(rf"schema .*{t.db.lower()}", hints)
+            for t in tables
+            if t.db
+        )
+    assert found >= 0.95 * len(CASES)
