@@ -16,7 +16,8 @@ question. Never give the answer as plain text."""
 WORKFLOW = """\
 How to work:
 1. Compare the search hits given with the question and pick the schema that fits its words best.
-2. Call read_guide for the guide that covers that schema (search_guides finds others). Read all of it. Later sections often limit or override earlier rules.
+2. Call read_guide for the guide that covers that schema (search_guides finds others). \
+Read all of it. Later sections often limit or override earlier rules.
 3. Find the tables with find_tables, then call describe_table for each one you use. Never guess \
 column names or stored values; use find_values to check spelling.
 4. Apply every rule that covers what was asked. Do not apply rules about other metrics.
