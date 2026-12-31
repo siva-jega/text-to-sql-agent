@@ -20,6 +20,7 @@ from openrouter.components import (
 )
 
 from framework.llm import OpenRouterClient, OpenRouterConfig, TokenUsage
+from framework.prompt import build_system_prompt
 
 # Prefix that indicates the agent should stop (answer was submitted)
 # This avoids global state - the tool result signals completion
@@ -242,20 +243,6 @@ class Agent:
             },
         )
 
-    def _get_system_message(self) -> str:
-        """Get the system message for the agent."""
-        return (
-            "You are an autonomous SQL agent. You must complete tasks independently "
-            "without asking the user for clarification or additional information. "
-            "Use the available tools to gather any information you need. "
-            "If you're uncertain, make your best assumptions and proceed.\n\n"
-            "CRITICAL: You MUST call the 'submit_answer' tool to complete EVERY task. "
-            "NEVER stop without calling submit_answer. Even if you've computed the answer, "
-            "you MUST submit it via submit_answer with a valid SQL query.\n\n"
-            "Do not provide answers as plain text - always use the submit_answer tool "
-            "with a valid SQL query that generates a dataframe with the intended answer."
-        )
-
     def run(self, prompt: str) -> Iterator[AgentEvent]:
         """Run model turns and tools for the prompt, yielding events as each step completes."""
         # Add the new user message to the ongoing conversation
@@ -366,7 +353,7 @@ class Agent:
         """Reset the conversation to the initial state (with system message)."""
         self.conversation = Conversation()
         self.conversation.messages.append(
-            ChatSystemMessage(role="system", content=self._get_system_message())
+            ChatSystemMessage(role="system", content=build_system_prompt(set(self.tools)))
         )
 
 
