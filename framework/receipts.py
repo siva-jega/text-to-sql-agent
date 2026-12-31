@@ -1,0 +1,113 @@
+"""Trace a SQL clause back to the words that justify it.
+
+A receipt is a quote from the question or from one business rule. Matching is plain text
+matching on the clause's literals and column names, so it is fast and repeatable, but it can miss
+a paraphrase. A missing receipt means "look at this", not "this is wrong".
+"""
+
+import re
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+from framework.guides import Guide, GuideLibrary, Rule
+from framework.search import tokenize
+
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+_DATE = re.compile(r"(\d{4})-\d{2}-\d{2}")
+_DISTINCT_WORDS = {"distinct", "unique", "different", "deduplicate", "duplicate"}
+
+
+@dataclass(frozen=True)
+class Receipt:
+    """The text that justifies a clause, and where it was found."""
+
+    source: str  # "question", or a citation such as "sales_reporting.md:12".
+    text: str
+
+
+def find_receipt(
+    kind: str,
+    literals: Sequence[str],
+    columns: Sequence[str],
+    question: str,
+    rules: Iterable[Rule],
+) -> Receipt | None:
+    """Return the best justification for a clause, preferring the user's own words."""
+    if kind == "distinct":
+        words = _DISTINCT_WORDS & set(re.findall(r"[a-z]+", question.lower()))
+        return Receipt("question", question) if words else None
+    if _score(literals, columns, question) > 0:
+        return Receipt("question", question)
+    best: tuple[float, Rule] | None = None
+    for rule in rules:
+        score = _score(literals, columns, rule.text)
+        if score > 0 and (best is None or score > best[0]):
+            best = (score, rule)
+    return Receipt(best[1].citation, best[1].text) if best else None
+
+
+def _score(literals: Sequence[str], columns: Sequence[str], text: str) -> float:
+    """Say how well a text explains a clause. Zero means it does not."""
+    if not text:
+        return 0.0
+    overlap = _column_overlap(columns, text)
+    # 0, 1 and one-letter codes appear everywhere, so they prove nothing by themselves.
+    telling = [value for value in literals if value not in ("", "0", "1")]
+    if not telling:
+        return overlap if overlap == 1.0 else 0.0
+    matched = [value for value in telling if _mentions(text, value)]
+    if len(matched) < len(telling):
+        return 0.0
+    has_long_text = any(len(v) > 2 and not _is_number(v) for v in matched)
+    if not overlap and not has_long_text:
+        return 0.0
+    return len(matched) + overlap
+
+
+def _is_number(value: str) -> bool:
+    return bool(_NUMBER.fullmatch(value))
+
+
+def _numbers(text: str) -> set[float]:
+    return {float(match.replace(",", "")) for match in _NUMBER.findall(text)}
+
+
+def _mentions(text: str, literal: str) -> bool:
+    value = literal.strip("%")
+    if _is_number(value):
+        return float(value.replace(",", "")) in _numbers(text)
+    if date := _DATE.fullmatch(value):
+        return value in text or float(date[1]) in _numbers(text)
+    if not value:
+        return False
+    flags = re.IGNORECASE if len(value) > 2 else re.NOFLAG
+    return bool(re.search(rf"(?<!\w){re.escape(value)}(?!\w)", text, flags))
+
+
+def _column_overlap(columns: Sequence[str], text: str) -> float:
+    """Return the best share of one column name's words found in the text, from 0 to 1.
+
+    Abbreviations count: `DepTime` matches "departure time".
+    """
+    words = set(tokenize(text))
+    best = 0.0
+    for column in columns:
+        parts = tokenize(column)
+        if parts:
+            hits = sum(
+                any(w == part or (len(part) >= 3 and w.startswith(part)) for w in words)
+                for part in parts
+            )
+            best = max(best, hits / len(parts))
+    return best
+
+
+def relevant_guides(library: GuideLibrary, schemas: Iterable[str], question: str) -> list[Guide]:
+    """Pick the guides that name a schema used by the query, or else the best search matches."""
+    names = [name for name in dict.fromkeys(schemas) if name]
+    chosen = [
+        guide
+        for guide in library.guides
+        if any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", guide.title, re.I) for n in names)
+    ]
+    return chosen or library.search(" ".join([*names, question]), limit=2)
