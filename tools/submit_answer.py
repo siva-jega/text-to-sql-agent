@@ -1,20 +1,30 @@
 """Tool for submitting a final SQL query answer to the evaluation pipeline."""
 
 from framework.agent import ANSWER_SUBMITTED_PREFIX, Tool
+from framework.database import execute_query, validate_query
+
+
+TIMEOUT = 60.0
 
 
 def submit_answer(query: str) -> str:
-    """Submit a SQL query as the final answer to the evaluation.
+    """Submit a SQL query as the final answer, if it runs.
 
-    This tool signals that the agent has completed its reasoning and is
-    ready to submit a final answer.
+    A query that fails is sent back with the reason, so the agent can repair it instead of
+    ending with an answer that cannot be scored.
 
     Args:
         query: The SQL query to submit as the final answer.
 
     Returns:
-        A confirmation message indicating that the submission has been received.
+        The prefix that ends the run, followed by the query; or the reason for the rejection.
     """
+    validation = validate_query(query)
+    if not validation.is_valid:
+        return f"Not submitted. Invalid query: {validation.error_message}"
+    result = execute_query(query, timeout=TIMEOUT)
+    if not result.is_success:
+        return f"Not submitted. Query failed: {result.error_message}"
     # Return the prefix followed by the query. The prefix signals the agent to stop.
     # IMPORTANT: Do not add any text after the query - the extraction logic in the evals
     # takes everything after the prefix as the query.
