@@ -62,7 +62,8 @@ def _score(literals: Sequence[str], columns: Sequence[str], text: str) -> float:
     telling = _telling(literals)
     if not telling:
         # Without a value to look for, insist that every column is named in full.
-        return 1.0 if shares and min(shares) == 1.0 else 0.0
+        named = all(_short_parts_are_real(column, text) for column in columns)
+        return 1.0 if named and shares and min(shares) == 1.0 else 0.0
     matched = [value for value in telling if _mentions(text, value)]
     if len(matched) < len(telling):
         return 0.0
@@ -113,6 +114,13 @@ def _column_overlaps(columns: Sequence[str], text: str) -> list[float]:
             )
             shares.append(hits / len(parts))
     return shares
+
+
+def _short_parts_are_real(column: str, text: str) -> bool:
+    """Reject `charge_no` matching "charge_dt ... statement_no": "no" alone means nothing."""
+    if all(len(part) > 2 for part in tokenize(column)):
+        return True
+    return bool(re.search(rf"(?<!\w){re.escape(column)}(?!\w)", text, re.I))
 
 
 def guides_for_schemas(library: GuideLibrary, schemas: Iterable[str]) -> list[Guide]:

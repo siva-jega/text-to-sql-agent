@@ -51,3 +51,11 @@ def test_matches_without_a_value_are_labelled_loose() -> None:
     exact = find_receipt("filter", ["15"], ["ArrDelayMinutes"], "", GUIDE.rules)
     assert exact is not None and exact.label == "air.md:4"
     assert cite([], ["DepTime", "tail_number"]) is None
+
+
+def test_short_name_parts_do_not_match_by_accident() -> None:
+    text = "# Shop\n\n- Use charge_dt and statement_no.\n- Every charge_no is unique.\n"
+    rules = parse_guide("shop", text).rules
+    receipt = find_receipt("filter", [], ["charge_no"], "", rules)
+    assert receipt is not None and receipt.source == "shop.md:4"
+    assert find_receipt("filter", [], ["charge_no"], "", rules[:1]) is None
