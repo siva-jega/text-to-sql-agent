@@ -1,8 +1,12 @@
 """Tools for finding tables, understanding columns and looking up stored values."""
 
+from collections.abc import Iterable
+
 from framework.agent import Tool
 from framework.catalog import Catalog, ColumnProfile, Table, load_catalog, profile_table
 from framework.catalog import find_values as search_values
+from framework.guides import load_guides
+from framework.receipts import guides_for_schemas
 
 MAX_COLUMNS_LISTED = 40
 
@@ -20,6 +24,16 @@ def _one_line(table: Table) -> str:
     return f"{table.full_name} (~{table.rows:,} rows): {shown}"
 
 
+def _guide_hint(schemas: Iterable[str]) -> list[str]:
+    """Point to the rules for these schemas. Models tend to skip rules nobody mentions."""
+    lines: list[str] = []
+    for schema in dict.fromkeys(schemas):
+        names = [guide.name for guide in guides_for_schemas(load_guides(), [schema])]
+        if names:
+            lines.append(f"Business rules for {schema}: read_guide({' or '.join(names)})")
+    return lines
+
+
 def find_tables(query: str) -> str:
     """Search tables by topic, or list every table when given a schema name."""
     catalog = load_catalog()
@@ -28,7 +42,8 @@ def find_tables(query: str) -> str:
         return "No tables match. Try other words, or one of these schemas: " + ", ".join(
             catalog.schemas
         )
-    return "\n".join(_one_line(table) for table in tables)
+    lines = [_one_line(table) for table in tables]
+    return "\n".join(lines + _guide_hint(table.schema for table in tables))
 
 
 def _describe_column(profile: ColumnProfile) -> str:
@@ -55,6 +70,7 @@ def describe_table(table: str) -> str:
     if joins := catalog.likely_joins(found):
         lines.append("Likely joins (guessed from names):")
         lines += [f"- {left} = {right}" for left, right in joins[:15]]
+    lines += _guide_hint([found.schema])
     return "\n".join(lines)
 
 

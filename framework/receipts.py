@@ -115,12 +115,19 @@ def _column_overlaps(columns: Sequence[str], text: str) -> list[float]:
     return shares
 
 
-def relevant_guides(library: GuideLibrary, schemas: Iterable[str], question: str) -> list[Guide]:
-    """Pick the guides that name a schema used by the query, or else the best search matches."""
+def guides_for_schemas(library: GuideLibrary, schemas: Iterable[str]) -> list[Guide]:
+    """Pick the guides whose title names one of these schemas."""
     names = [name for name in dict.fromkeys(schemas) if name]
-    chosen = [
+    return [
         guide
         for guide in library.guides
         if any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", guide.title, re.I) for n in names)
     ]
-    return chosen or library.search(" ".join([*names, question]), limit=2)
+
+
+def relevant_guides(library: GuideLibrary, schemas: Iterable[str], question: str) -> list[Guide]:
+    """Pick the guides for the schemas a query uses, or else the best search matches."""
+    names = [name for name in dict.fromkeys(schemas) if name]
+    return guides_for_schemas(library, names) or library.search(
+        " ".join([*names, question]), limit=2
+    )

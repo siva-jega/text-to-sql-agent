@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from framework import guides
 from framework.agent import ANSWER_SUBMITTED_PREFIX
 from tools.explore import describe_table, find_tables, find_values
 from tools.registry import all_tools
@@ -59,3 +60,15 @@ def test_broken_answers_are_sent_back_instead_of_submitted(warehouse: Path) -> N
 def test_declared_parameters_match_the_function(tool) -> None:  # noqa: ANN001
     accepted = inspect.signature(tool.function).parameters
     assert set(tool.parameters["properties"]) == set(accepted)
+
+
+def test_tables_point_to_their_rules(
+    warehouse: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "guides"
+    folder.mkdir()
+    (folder / "sales.md").write_text("# Sales (shop Database)\n\n- Be exact.\n")
+    monkeypatch.setattr(guides, "GUIDES_DIR", folder)
+    hint = "Business rules for shop: read_guide(sales)"
+    assert find_tables("orders").endswith(hint)
+    assert describe_table("shop.orders").endswith(hint)
