@@ -16,7 +16,8 @@ from pathlib import Path
 import duckdb
 import polars as pl
 import sqlglot
-from sqlglot.errors import ParseError
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
 
 # Path to the consolidated database file
 DATABASE_PATH = Path(__file__).parent.parent / "hecks.duckdb"
@@ -92,27 +93,37 @@ def check_database(
         conn.close()
     return int(row[0]) if row else 0
 
+
 @dataclass
 class QueryValidationResult:
     """Result of SQL query validation."""
+
     is_valid: bool
     error_message: str | None = None
 
 
 def validate_query(query: str) -> QueryValidationResult:
-    """Validate a SQL query string using SQLGlot.
+    """Check that a string is exactly one readable SELECT query, using SQLGlot.
 
     Args:
         query: (Potentially invalid) SQL query string.
 
     Returns:
-        QueryValidationResult with is_valid=True if syntactically valid,
+        QueryValidationResult with is_valid=True for a single parseable SELECT,
         False with error_message otherwise.
     """
     try:
-        _ = sqlglot.parse_one(query, read="duckdb")
-    except ParseError as e:
+        statements = [s for s in sqlglot.parse(query, read="duckdb") if s is not None]
+    except SqlglotError as e:
         return QueryValidationResult(is_valid=False, error_message=str(e))
+    if len(statements) != 1:
+        return QueryValidationResult(
+            is_valid=False, error_message=f"Expected one SQL statement, found {len(statements)}."
+        )
+    if not isinstance(statements[0], exp.Query):
+        return QueryValidationResult(
+            is_valid=False, error_message="Only SELECT queries (including WITH) are allowed."
+        )
     return QueryValidationResult(is_valid=True)
 
 

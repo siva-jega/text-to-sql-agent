@@ -46,3 +46,19 @@ def test_schema_helpers_report_a_missing_database(
     monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "missing.duckdb")
     with pytest.raises(duckdb.Error):
         database.list_schemas()
+
+
+@pytest.mark.parametrize(
+    "query", ["", "SELECT 'unclosed", "SELECT 1; SELECT 2", "DROP TABLE shop.orders", "SELECT ("]
+)
+def test_validate_rejects_anything_but_one_select(query: str) -> None:
+    result = database.validate_query(query)
+    assert not result.is_valid
+    assert result.error_message
+
+
+@pytest.mark.parametrize(
+    "query", ["SELECT 1;", "WITH a AS (SELECT 1) SELECT * FROM a", "SELECT 1 UNION SELECT 2"]
+)
+def test_validate_accepts_queries(query: str) -> None:
+    assert database.validate_query(query).is_valid
