@@ -11,7 +11,7 @@ import math
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from enum import StrEnum
 
@@ -20,6 +20,8 @@ import sqlglot
 from sqlglot import exp
 
 from framework.database import QueryExecutionResult, execute_query, validate_query
+from framework.guides import GuideLibrary, Rule
+from framework.receipts import Receipt, find_receipt, relevant_guides
 
 DIALECT = "duckdb"
 MAX_PROBES = 30
@@ -57,6 +59,16 @@ class Finding:
     impact: Impact
     detail: str
     share: float = 0.0  # Part of the original rows that changed or disappeared, 0 to 1.
+    receipt: Receipt | None = None
+
+    @property
+    def is_unexplained(self) -> bool:
+        """True for a condition that changes the answer without a known reason."""
+        return (
+            self.impact == Impact.CHANGES
+            and self.probe.kind in ("filter", "case")
+            and self.receipt is None
+        )
 
 
 @dataclass(frozen=True)
@@ -76,8 +88,17 @@ class XRay:
         return sum(finding.impact == impact for finding in self.findings)
 
 
-def xray(query: str, max_probes: int = MAX_PROBES, timeout: float = PROBE_TIMEOUT) -> XRay:
-    """Run every probe against the database and report what each clause does."""
+def xray(
+    query: str,
+    question: str = "",
+    guides: GuideLibrary | None = None,
+    max_probes: int = MAX_PROBES,
+    timeout: float = PROBE_TIMEOUT,
+) -> XRay:
+    """Run every probe against the database and report what each clause does.
+
+    Pass the question and the guides to also get a receipt for each clause.
+    """
     validation = validate_query(query)
     if not validation.is_valid:
         return XRay(query, error=validation.error_message)
@@ -96,17 +117,29 @@ def xray(query: str, max_probes: int = MAX_PROBES, timeout: float = PROBE_TIMEOU
         return XRay(query, error=original.error_message)
     before = _rows(original.dataframe)
     stable = control.dataframe is not None and _rows(control.dataframe) == before
+    schemas = [table.db for table in tree.find_all(exp.Table)]
+    chosen = relevant_guides(guides, schemas, question) if guides else []
+    rules = [rule for guide in chosen for rule in guide.rules]
+    findings = [
+        _compare(probe, original.dataframe, before, outcome)
+        for probe, outcome in zip(selected, outcomes, strict=True)
+    ]
     return XRay(
         query=query,
         rows=original.dataframe.height,
         columns=original.dataframe.width,
-        findings=[
-            _compare(probe, original.dataframe, before, outcome)
-            for probe, outcome in zip(selected, outcomes, strict=True)
-        ],
+        findings=[_with_receipt(finding, question, rules) for finding in findings],
         skipped=len(probes) - len(selected),
         stable=stable,
     )
+
+
+def _with_receipt(finding: Finding, question: str, rules: list[Rule]) -> Finding:
+    probe = finding.probe
+    if probe.kind == "join":  # Joins follow the schema, not a rule.
+        return finding
+    receipt = find_receipt(probe.kind, probe.literals, probe.columns, question, rules)
+    return replace(finding, receipt=receipt)
 
 
 # --- Making probes ---------------------------------------------------------------------------

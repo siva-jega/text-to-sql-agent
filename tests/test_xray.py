@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from framework.guides import GuideLibrary, parse_guide
 from framework.xray import Finding, Impact, summarize, xray
 
 
@@ -89,3 +90,16 @@ def test_qualify_and_repeated_case_can_be_tested(warehouse: Path) -> None:
     label = "CASE WHEN status = 'Shipped' THEN 'ok' ELSE 'other' END"
     grouped = xray(f"SELECT {label}, COUNT(*) FROM shop.orders GROUP BY {label}")
     assert only(grouped.findings, "case").impact == Impact.CHANGES
+
+
+def test_clauses_get_receipts_and_unexplained_ones_stand_out(warehouse: Path) -> None:
+    rule = "# Shop rules (shop)\n\n- Orders with status 'Cancelled' are never revenue.\n"
+    report = xray(
+        "SELECT SUM(amount) FROM shop.orders WHERE status <> 'Cancelled' AND amount <> 100",
+        question="What is our revenue?",
+        guides=GuideLibrary([parse_guide("shop_rules", rule)]),
+    )
+    backed, unexplained = report.findings
+    assert backed.receipt is not None and backed.receipt.source == "shop_rules.md:3"
+    assert not backed.is_unexplained
+    assert unexplained.is_unexplained
