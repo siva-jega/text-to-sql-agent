@@ -22,7 +22,7 @@ def verdict(finding: Finding) -> tuple[str, str]:
     if finding.probe.kind == "join":
         return "Keeps rows" if finding.probe.clause.startswith("LEFT") else "Drops rows", "warn"
     if finding.probe.kind == "boundary":
-        return "Exact limit matters", "good"
+        return "Exact limit matters", "good" if finding.receipt else "warn"
     return ("Backed" if finding.receipt else "Matters"), "good"
 
 
