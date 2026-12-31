@@ -47,6 +47,8 @@ select = ["E", "F", "I", "N", "W", "UP"]
 [dependency-groups]
 dev = [
     "pytest>=9.0.2",
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
 ]
 
 [tool.pytest.ini_options]
