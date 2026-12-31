@@ -68,3 +68,9 @@ def test_runaway_query_is_cancelled(warehouse: Path) -> None:
     endless = "SELECT COUNT(*) FROM range(10000000) a, range(10000000) b WHERE a.range <> b.range"
     result = database.execute_query(endless, timeout=0.3)
     assert result.error_message == "Query cancelled after 0.3 seconds."
+
+
+def test_repeated_column_names_are_allowed(warehouse: Path) -> None:
+    result = database.execute_query("SELECT 1 AS id, 2 AS id, 3 AS id_1, 4 AS id")
+    assert result.dataframe is not None
+    assert result.dataframe.row(0) == (1, 2, 3, 4)

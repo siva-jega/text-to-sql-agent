@@ -151,6 +151,17 @@ class QueryExecutionResult:
         return self.is_success and self.dataframe is not None and self.dataframe.is_empty()
 
 
+def _unique_names(names: list[str]) -> list[str]:
+    """Rename repeated columns: Polars rejects `SELECT a.id, b.id`, which is valid SQL."""
+    unique: list[str] = []
+    for name in names:
+        candidate, suffix = name, 1
+        while candidate in unique:
+            candidate, suffix = f"{name}_{suffix}", suffix + 1
+        unique.append(candidate)
+    return unique
+
+
 def execute_query(query: str, timeout: float | None = None) -> QueryExecutionResult:
     """Execute a SQL query against the consolidated database.
 
@@ -181,7 +192,8 @@ def execute_query(query: str, timeout: float | None = None) -> QueryExecutionRes
         if timer:
             timer.start()
         result = conn.execute(query)
-        df = pl.DataFrame(result.fetch_arrow_table())
+        table = result.fetch_arrow_table()
+        df = pl.DataFrame(table.rename_columns(_unique_names(table.column_names)))
         return QueryExecutionResult(dataframe=df)
     except duckdb.InterruptException:
         return QueryExecutionResult(
