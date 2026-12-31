@@ -97,11 +97,16 @@ def test_build_report_writes_one_page_per_run(tmp_path: Path) -> None:
     split_dir.mkdir()
     (split_dir / "a.json").write_text(
         '{"trace_id": "a", "timestamp": "2026-01-01", "duration_seconds": 1.5,'
-        ' "case": {"prompt": "How many \u2192 caf\u00e9s?", "gold_query": "SELECT 1"}, "events": [],'
+        ' "case": {"prompt": "How many \u2192 caf\u00e9s?", "gold_query": "SELECT 1"}, '
+        ' "events": [],'
         ' "result": {"passed": false, "submitted_query": null, "error": "No answer submitted"}}',
         encoding="utf-8",
     )
     report = build_report(tmp_path)
     page = report.read_text(encoding="utf-8")
     assert report.name == "traces.html"
-    assert "How many \u2192 caf\u00e9s?" in page and "No answer submitted" in page and "0 of 1 passed" in page
+    assert (
+        "How many \u2192 caf\u00e9s?" in page
+        and "No answer submitted" in page
+        and "0 of 1 passed" in page
+    )
