@@ -12,7 +12,7 @@ from pathlib import Path
 from framework import database
 from framework.search import SearchIndex
 
-PROFILE_ROWS = 50_000  # Larger tables are profiled from a sample of this size.
+PROFILE_ROWS = 20_000_000  # Larger tables are profiled from a sample of this size.
 MAX_LISTED_VALUES = 12
 _MAX_VALUE_LENGTH = 60
 
@@ -33,6 +33,11 @@ class Table:
     name: str
     rows: int
     columns: tuple[Column, ...]
+
+    @property
+    def is_sampled(self) -> bool:
+        """True if the table is too large to profile in full, so rare values can be missed."""
+        return self.rows > PROFILE_ROWS
 
     @property
     def full_name(self) -> str:
@@ -158,7 +163,7 @@ def _load_catalog(path: Path) -> Catalog:
 def profile_table(table: Table) -> list[ColumnProfile]:
     """Measure nulls, distinct counts, ranges and common values for every column."""
     source = f"SELECT * FROM {table.full_name}"
-    if table.rows > PROFILE_ROWS:
+    if table.is_sampled:
         source += f" USING SAMPLE reservoir({PROFILE_ROWS} ROWS) REPEATABLE (0)"
     with closing(database.connect()) as conn:
         summary = conn.execute(
@@ -179,11 +184,7 @@ def profile_table(table: Table) -> list[ColumnProfile]:
             distinct=distinct,
             minimum=_shorten(low),
             maximum=_shorten(high),
-            values=tuple(
-                str(_shorten(v))
-                for v in (listed.get(name) or [])[:MAX_LISTED_VALUES]
-                if v is not None
-            ),
+            values=tuple(str(_shorten(v)) for v in (listed.get(name) or []) if v is not None),
         )
         for name, nulls, distinct, low, high in summary
     ]

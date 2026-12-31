@@ -49,6 +49,8 @@ def describe_table(table: str) -> str:
     if found is None:
         return f"There is no table {table!r}. {_suggest(catalog, table)}"
     lines = [f"{found.full_name}, ~{found.rows:,} rows"]
+    if found.is_sampled:
+        lines.append("Values come from a sample, so rare ones may be missing.")
     lines += [_describe_column(profile) for profile in profile_table(found)]
     if joins := catalog.likely_joins(found):
         lines.append("Likely joins (guessed from names):")
