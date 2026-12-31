@@ -46,7 +46,7 @@ def connect(database_path: Path | None = None) -> duckdb.DuckDBPyConnection:
 
 
 def check_database(
-    database_path: Path = DATABASE_PATH,
+    database_path: Path | None = None,
     zip_path: Path = DATABASE_ZIP_PATH,
 ) -> int:
     """Confirm the database file is in place and opens.
@@ -57,6 +57,7 @@ def check_database(
     Raises:
         DatabaseNotReadyError: With the commands that fix the problem.
     """
+    database_path = database_path or DATABASE_PATH
     if not database_path.is_file():
         if zip_path.is_file():
             with open(zip_path, "rb") as f:
