@@ -154,15 +154,22 @@ def _conditions(node: exp.Expression) -> Iterator[exp.Expression]:
         yield node
 
 
-def _replace_with_true(node: exp.Expression) -> None:
-    node.replace(exp.true())
+def _remove_condition(node: exp.Expression) -> None:
+    """Drop one condition, and the whole clause if it was the only one."""
+    parent = node.parent
+    if isinstance(parent, (exp.Where, exp.Having, exp.Qualify)) and not isinstance(
+        parent.parent, exp.Filter
+    ):
+        parent.pop()  # QUALIFY TRUE is not valid SQL, so replacing is not enough.
+    else:
+        node.replace(exp.true())
 
 
 def _filters(tree: exp.Expression) -> Iterator[Probe]:
     for clause in tree.find_all(exp.Where, exp.Having, exp.Qualify):
         for condition in _conditions(clause.this):
             yield _probe(
-                tree, condition, "filter", "What if this filter were removed?", _replace_with_true
+                tree, condition, "filter", "What if this filter were removed?", _remove_condition
             )
     for join in tree.find_all(exp.Join):
         on = join.args.get("on")
@@ -173,7 +180,7 @@ def _filters(tree: exp.Expression) -> Iterator[Probe]:
                     condition,
                     "filter",
                     "What if this join condition were removed?",
-                    _replace_with_true,
+                    _remove_condition,
                 )
 
 
@@ -198,14 +205,14 @@ def _joins(tree: exp.Expression) -> Iterator[Probe]:
 
 def _cases(tree: exp.Expression) -> Iterator[Probe]:
     def drop_branch(node: exp.Expression) -> None:
-        case = node.parent
-        if not isinstance(case, exp.Case):
-            return
-        branches = [branch for branch in case.args["ifs"] if branch is not node]
-        if branches:
-            case.set("ifs", branches)
-        else:
-            case.replace(case.args.get("default") or exp.null())
+        # The same CASE often appears in SELECT and GROUP BY, and both must stay in step.
+        original = node.parent
+        for case in [c for c in node.root().find_all(exp.Case) if c == original]:
+            branches = [branch for branch in case.args["ifs"] if branch != node]
+            if branches:
+                case.set("ifs", [branch.copy() for branch in branches])
+            else:
+                case.replace((case.args.get("default") or exp.null()).copy())
 
     for case in tree.find_all(exp.Case):
         for branch in case.args["ifs"]:
@@ -220,11 +227,15 @@ def _distincts(tree: exp.Expression) -> Iterator[Probe]:
         if isinstance(count.this, exp.Distinct) and len(count.this.expressions) == 1:
             question = "Does counting DISTINCT values matter?"
             yield _probe(tree, count, "distinct", question, drop_from_count)
+
+    def drop_distinct(node: exp.Expression) -> None:
+        node.pop()
+
     for select in tree.find_all(exp.Select):
         distinct = select.args.get("distinct")
         if distinct and not distinct.args.get("on"):
             question = "Are there duplicate rows to remove?"
-            yield _probe(tree, distinct, "distinct", question, lambda node: node.pop())
+            yield _probe(tree, distinct, "distinct", question, drop_distinct)
 
 
 _FLIPPED: dict[type[exp.Expression], type[exp.Expression]] = {

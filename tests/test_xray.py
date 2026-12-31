@@ -78,3 +78,14 @@ def test_bad_queries_return_an_error(warehouse: Path, query: str) -> None:
     report = xray(query)
     assert report.error
     assert not report.findings
+
+
+def test_qualify_and_repeated_case_can_be_tested(warehouse: Path) -> None:
+    latest = xray(
+        "SELECT order_id FROM shop.orders "
+        "QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_id) = 1"
+    )
+    assert only(latest.findings, "filter").impact == Impact.CHANGES
+    label = "CASE WHEN status = 'Shipped' THEN 'ok' ELSE 'other' END"
+    grouped = xray(f"SELECT {label}, COUNT(*) FROM shop.orders GROUP BY {label}")
+    assert only(grouped.findings, "case").impact == Impact.CHANGES
