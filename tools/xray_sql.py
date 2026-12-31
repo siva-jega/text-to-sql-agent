@@ -12,6 +12,8 @@ def _advice(finding: Finding) -> str:
         return "CHECK: no wording in the question or guides was found for this. Is it needed?"
     if kind == "filter" and finding.impact == Impact.NONE:
         return "CHECK: removes nothing. Fine if a rule asks for it; otherwise check the value."
+    if kind == "filter" and finding.receipt and finding.receipt.source != "question":
+        return "CHECK: is this rule about the measure in the question? If not, remove the filter."
     if kind == "join" and changes:
         return "CHECK: unmatched rows matter here. Should they be kept?"
     if kind == "boundary" and changes:

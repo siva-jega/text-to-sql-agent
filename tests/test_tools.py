@@ -72,3 +72,14 @@ def test_tables_point_to_their_rules(
     hint = "Business rules for shop: read_guide(sales)"
     assert find_tables("orders").endswith(hint)
     assert describe_table("shop.orders").endswith(hint)
+
+
+def test_a_rule_that_exists_may_still_not_apply(
+    warehouse: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "guides"
+    folder.mkdir()
+    (folder / "sales.md").write_text("# shop\n\n- Averages exclude any amount under 5.\n")
+    monkeypatch.setattr(guides, "GUIDES_DIR", folder)
+    text = xray_sql("SELECT SUM(amount) FROM shop.orders WHERE amount >= 5", "Total sales?")
+    assert "is this rule about the measure in the question?" in text
