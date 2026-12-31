@@ -3,7 +3,6 @@
 from framework.agent import ANSWER_SUBMITTED_PREFIX, Tool
 from framework.database import execute_query, validate_query
 
-
 TIMEOUT = 60.0
 
 
